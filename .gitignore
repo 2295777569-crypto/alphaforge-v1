@@ -1,0 +1,25 @@
+# 运行产物 / 数据缓存（不上传）
+__pycache__/
+*.py[cod]
+*.log
+logs/
+data/*.pkl
+state/
+output/
+*.tmp
+*.bak
+
+# 本机专用启动脚本（含 C:\Users\...\anaconda3 绝对路径，不适合公开仓库）
+启动.bat
+盘中看盘.bat
+
+# IDE / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 密钥与本地配置
+.env
+*.key
+config.local.json

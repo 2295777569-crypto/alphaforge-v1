@@ -1,0 +1,200 @@
+# ============================================================
+# AlphaForge 量化工厂 —— 唯一参数入口
+# 改这里，全流程（数据/因子/择时/回测/选股）全部联动
+# ============================================================
+
+data:
+  # 历史日线回溯长度（交易日）。Phase 4 修复：新浪接口实测支持至少 4000 根，
+  # 设置为 2400 以覆盖 2020-2026 约 7 年数据，消除 2020-2021 年缺口。
+  lookback_days: 2400
+  # 并发线程数，太高会被新浪限流
+  workers: 12
+  # 数据源
+  source: sina
+  # 剔除规则
+  exclude_st: true          # 剔除 ST / *ST
+  exclude_bj: false         # 是否剔除北交所
+  exclude_star: false       # 是否剔除科创板(688)
+  min_list_days: 250        # 上市不足 N 个交易日剔除（次新股因子失真）
+  min_amount_20d: 2000      # 20日日均成交额下限(万元)，过滤流动性枯竭
+
+factors:
+  # ---- 动量/反转 ----
+  mom_5:      {window: 5,   direction: 1}
+  mom_20:     {window: 20,  direction: 1}
+  mom_60:     {window: 60,  direction: 1}
+  mom_120:    {window: 120, direction: 1}
+  mom_skip5:  {window: 20,  skip: 5, direction: 1}
+  rev_1:      {window: 1,   direction: -1}
+  rev_5:      {window: 5,   direction: -1}
+  high_pos:   {window: 250, direction: 1}   # 距52周高点位置
+  # ---- 波动/风险 ----
+  vol_20:     {window: 20,  direction: -1}
+  vol_60:     {window: 60,  direction: -1}
+  dvol_20:    {window: 20,  direction: -1}  # 下行波动
+  maxdd_60:   {window: 60,  direction: -1}
+  skew_60:    {window: 60,  direction: -1}
+  beta_120:   {window: 120, direction: -1}
+  # ---- 量价/流动性 ----
+  turn_5:     {window: 5,   direction: -1}  # 换手率（低换手溢价）
+  turn_z:     {window: 60,  direction: -1}  # 换手率异常度
+  amt_ratio:  {window: 20,  direction: 1}   # 量比
+  illiq_20:   {window: 20,  direction: 1}   # Amihud 非流动性
+  pv_corr_20: {window: 20,  direction: -1}  # 量价相关性
+  # ---- 位置/形态 ----
+  ma_gap_20:  {window: 20,  direction: 1}
+  ma_gap_60:  {window: 60,  direction: 1}
+  rsi_14:     {window: 14,  direction: -1}
+  boll_pos:   {window: 20,  direction: -1}
+  atr_norm:   {window: 14,  direction: -1}
+  # ---- 基本面（截面快照）----
+  size:       {window: 0,   direction: -1}  # log 总市值
+  ep:         {window: 0,   direction: 1}   # 1/PE
+  bp:         {window: 0,   direction: 1}   # 1/PB
+
+neutralize:
+  # 分层中性化维度（组内 Z-score）
+  by_size_bucket: 5
+  by_vol_bucket: 5
+  # 【因子层】是否改用申万一级行业分组做组内 Z-score（Phase 6 新增）
+  # 注意：这是因子层处理，不等于组合层行业中性；组合层约束见 strategy.industry_cap
+  by_industry: false
+
+evaluate:
+  forward_periods: [5, 10, 20]   # 前向收益周期（交易日）
+  ic_method: spearman
+  quantiles: 5
+  min_ic: 0.02
+  min_ir: 0.30
+
+backtest:
+  top_n: 30                 # 持仓只数
+  rebalance_days: 20        # 调仓间隔（交易日）
+  cost_bps: 15              # 单边交易成本（万1.5 佣金+印花+滑点粗算）
+  start_cash: 1000000
+  benchmark: sh000905       # 中证500 作基准
+
+composite:
+  method: ic_weight         # equal | ic_weight | rank_avg
+  top_k_factors: 12         # 只保留 IC 最强的 K 个因子
+  max_weight: 0.25          # 单因子权重上限
+
+output:
+  dir: output
+  today_top_n: 20
+
+# 今日选股的可交易性硬约束（不是 alpha 来源，只为结果能真下单）
+pick_filter:
+  min_mktcap_yi: 30       # 总市值下限(亿元)，剔除微盘流动性陷阱
+  min_amount_wan: 5000    # 20日日均成交额下限(万元)
+  exclude_loss: true      # 剔除 PE<=0 的亏损股
+
+# ============================================================
+# 组合引擎 v2（择时 + 风险平价 + 换手缓冲 + 止损）
+# ============================================================
+strategy:
+  weighting: vol_parity     # equal(等权) | vol_parity(波动率倒数加权)
+  max_pos_weight: 0.05      # 单票权重上限 5.00%（Phase 6 由 0.07 收紧），防单票爆雷打穿组合
+  # ---- 组合层行业约束（Phase 6 新增）----
+  # 与因子层 neutralize.by_industry 是两回事：这里限制的是【最终持仓权重】的行业占比
+  use_industry_constraint: true
+  industry_cap: 0.20        # 单行业权重上限 20.00%
+  industry_min_group: 8     # 行业组内样本下限（沿用因子层口径，仅用于诊断）
+  buffer_k: 1.6             # 换手缓冲：原持仓排名在前 top_n x 1.6 内则保留
+  stop_loss: 0.25           # 持仓期单票止损线(0=关闭)，跌破 -25% 离场转现金
+  # 【修复 F5，2026-10-21】单位口径错误：
+  #   backtest_fixed.py:232 用 `liq >= amt_floor` 直接比较，而 liq 来自
+  #   amount.iloc[t-19:t+1].mean()，单位是**元**（不是万元）。
+  #   原值 5000 被当成 5000 元 -> 门槛形同虚设，调仓期流动性过滤实际被禁用。
+  #   默认值（键缺失时）是 5e7，即 5000 万元；此处按 5000 万元显式写为 5e7。
+  amt_floor: 5e7            # 20日日均成交额下限，单位**元**（= 5000 万元）
+  # ---- 交易成本拆分（bps，万分之一） ----
+  commission_bps: 1.0        # 双边佣金，买/卖各万 1
+  stamp_tax_bps: 5.0         # 卖出印花税万 5
+  slippage_bps: 1.0          # 双边滑点，买/卖各万 1
+  impact_pct: 0.0            # 冲击成本（预留，当前未使用）
+  timing:
+    enabled: true
+    ma_fast: 60
+    ma_slow: 120
+    vol_pct: 0.95           # 20日波动率高于历史85%分位视为风险期
+    warmup: 260             # 预热日数，之前默认满仓
+    position_map:           # 三票通过数 -> 目标仓位
+      0: 0.30
+      1: 0.60
+      2: 0.85
+      3: 1.00
+
+# ============================================================
+# Layer 5: 机器学习打分 —— V1.0 冻结版已整体移除（F7b）
+# 任务书硬约束：主策略恒为线性 IC；不得使用 LightGBM、
+# 不得自动切换 ML、不得静默等权回退。ml 配置段随分支一起删除，
+# 运行引擎见文件末尾 pick_engine: linear。
+# ============================================================
+
+# ============================================================
+# V1.0 冻结段（2026-10-21 · 任务书 §五）
+# 本段参数随 freeze_manifest.json 一起冻结；运行期改动 = 启动检查失败
+# ============================================================
+v1:
+  version: "1.0.0"
+  frozen_at: "2026-10-21"
+  strategy: "linear_ic"
+  # F7a：冻结因子清单（36 个 PIT_SAFE 价量因子）。
+  # 财务类（ep/bp/size）PIT_SAFE=False 永远排除——AkShare 无 vintage，
+  # 首次披露版本不可得（audit/phase6_pit_check.csv：69.1% 为重述当前值）。
+  factors_frozen:
+    - mom_5
+    - mom_20
+    - mom_60
+    - mom_120
+    - mom_skip5
+    - rev_1
+    - rev_5
+    - high_pos
+    - vol_20
+    - vol_60
+    - dvol_20
+    - maxdd_60
+    - skew_60
+    - beta_120
+    - turn_5
+    - turn_z
+    - amt_ratio
+    - illiq_20
+    - pv_corr_20
+    - ma_gap_20
+    - ma_gap_60
+    - rsi_14
+    - boll_pos
+    - atr_norm
+    - gap_20
+    - intraday_20
+    - amp_ratio
+    - eff_20
+    - vwap_dev
+    - obv_slope
+    - vol_trend
+    - vol_term
+    - idio_vol
+    - mom_acc
+    - up_ratio_20
+    - sharpe_60
+  account:
+    init_cash: 1000000        # 人民币 100 万模拟资金（任务书 §七）
+  risk:
+    max_quote_age_min: 20     # F6：行情最大延迟（分钟），超过即安全暂停
+    daily_loss_alert: -0.03   # 单日亏损警戒 -3%（依据：20 日调仓周期下单日 ±3% 属正常噪声）
+    drawdown_alert: -0.15     # 最大回撤警戒 -15%（依据：回测 max_dd ≈ -19.3% 的约 75% 水位）
+    max_position_ratio: 1.0   # 仓位上限（大盘择时已含 0.30~1.00 分档）
+  emergency_stop:             # 任务书 §九：任一触发即停止产生新订单（不删状态）
+    - "真实交易接口被调用"
+    - "行情时间戳失效或超过 max_quote_age_min"
+    - "信号时间前视或数据可用时间无法确认"
+    - "因子为空 / 异常回退 / 策略配置被改动（config.yaml != v1_config.yaml）"
+    - "现金/持仓/订单/净值无法核对"
+    - "单股 / 行业 / 仓位 / 回撤限制被突破"
+    - "重复订单 / 订单状态丢失 / 状态文件损坏"
+    - "日志无法写入或恢复机制失效"
+# pick_engine 唯一合法值 linear（见 Layer 5 注释：ml/blend 已整体移除）
+pick_engine: linear           # V1.0 唯一引擎（F7b：非 linear 直接拒绝运行）

@@ -1,0 +1,17 @@
+{
+ "backtest.py": "8239149747b17b015e9f9b8d95d43a84",
+ "backtest2.py": "246fc55361000b38fbe3302dd1e9204a",
+ "config.yaml": "caaf75c24b15b894d8b2a846bbbacdc7",
+ "evaluate.py": "db50b01c532b6b17b9170dcae8af524d",
+ "factors.py": "4d061e2581a49c298f4f430f9034569a",
+ "fetch.py": "13ae4fe8e5ec01f5884c7d66238ce8d9",
+ "fetch_industry.py": "53b5c64153eda3f8e3fa0789ed0765a7",
+ "html_report.py": "9c617c56f06ecc7cd09a4a73fa820c9e",
+ "launcher.py": "0cc9700664a12956d837c8012945eaad",
+ "live.py": "9b1963af249a8f3c29d5a021f484db5c",
+ "quotes.py": "722d1ebb9c72478ad998a921465eca33",
+ "risk_weights.py": "4f454f03bd2e81e643e2e47fd134a1a0",
+ "run_all.py": "3100a3a52c4de34b522e27caf7124644",
+ "schedule.py": "ba165d36d601b2e507edd1aa018e88ac",
+ "sim.py": "c1d2d707876fe405d011b4f448cdcb2a"
+}

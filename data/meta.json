@@ -1,0 +1,12 @@
+{
+  "built_at": "2026-11-26 21:47:45",
+  "stocks": 5591,
+  "rows": 10868530,
+  "last_date": "2026-11-26",
+  "first_date": "1991-07-30",
+  "fail": 0,
+  "market_last_date": "2026-11-26",
+  "freshness": "FRESH",
+  "fresh": true,
+  "checked_at": "2026-11-26 21:47:46"
+}
