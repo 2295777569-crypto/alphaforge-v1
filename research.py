@@ -8,11 +8,16 @@ import numpy as np
 import pandas as pd
 
 from costs import fee_of
+from validation import cache_history, periods
 from dual import CFG, ROOT, V3, STEP, RF, RISK, demo, prepare, portfolio, scores
 
 
-def execute(p, i, plan, held, cash):
+def execute(p, i, plan, held, cash, extra_bps=0):
     """T+1 close. Sell first; locked inventory uses both cash and exposure headroom."""
+
+    def charge(amount, side):
+        return fee_of(amount, side) + amount * extra_bps / 10000
+
     prices = p["close"].iloc[i]
     industry = p["industry"].iloc[i]
     if prices.reindex(held).isna().any():
@@ -28,7 +33,7 @@ def execute(p, i, plan, held, cash):
         sell = max(0, q - target.get(s, 0))
         if sell and p["sellable"].iat[i, prices.index.get_loc(s)]:
             amount = sell * prices[s]
-            fee = fee_of(amount, "sell")
+            fee = charge(amount, "sell")
             cash += amount - fee
             fees += fee
             turnover += amount
@@ -45,11 +50,11 @@ def execute(p, i, plan, held, cash):
             equity * RISK["max_pos_weight"] - held.get(s, 0) * prices[s],
         )
         buy = min(q - held.get(s, 0), int(room / prices[s] // 100) * 100)
-        while buy > 0 and buy * prices[s] + fee_of(buy * prices[s], "buy") > cash:
+        while buy > 0 and buy * prices[s] + charge(buy * prices[s], "buy") > cash:
             buy -= 100
         if buy > 0:
             amount = buy * prices[s]
-            fee = fee_of(amount, "buy")
+            fee = charge(amount, "buy")
             cash -= amount + fee
             fees += fee
             turnover += amount
@@ -81,6 +86,28 @@ def stats(nav, bench):
     )
 
 
+def stress(p, plans, start, cash0, extra_bps):
+    """Re-execute identical signals, recomputing affordability, lots and fees."""
+    held, cash, fees = {}, cash0, 0.0
+    nav = [1.0]
+    for i in range(start + 1, len(p["close"])):
+        if i - 1 in plans:
+            cash, paid, _ = execute(p, i, plans[i - 1], held, cash, extra_bps)
+            fees += paid
+        px = p["close"].iloc[i]
+        value = cash + sum(px[k] * n for k, n in held.items())
+        if not np.isfinite(value):
+            raise ValueError(f"压力测试持仓缺价 {px.name}")
+        nav.append(value / cash0)
+    nav = np.array(nav)
+    return dict(
+        bps=extra_bps,
+        total=nav[-1] - 1,
+        drawdown=(nav / np.maximum.accumulate(nav) - 1).min(),
+        fees=fees,
+    )
+
+
 def run(p, baseline=None):
     dates = p["close"].index
     start = 300  # 预热后首次在索引 300 的收盘时生成目标。
@@ -99,7 +126,12 @@ def run(p, baseline=None):
         paths["A"] = base / base.iloc[0]
         reports["A"] = stats(paths["A"], bench)
     cash0 = CFG["backtest"]["start_cash"]
+    stress_cases = {}
     for name in V3["portfolios"]:
+        plans = {
+            t: portfolio(frame, name, p["timing"].votes.iloc[t])
+            for t, frame in signals.items()
+        }
         held, cash, fees, turn = {}, cash0, 0.0, 0.0
         nav = [1.0]
         attribution = np.zeros(4)
@@ -119,7 +151,7 @@ def run(p, baseline=None):
                     specific = p["ret"].at[dates[i], s] - systematic - sector
                     attribution[:3] += prior * np.array([systematic, sector, specific])
             if i - 1 in signals:
-                plan = portfolio(signals[i - 1], name, p["timing"].votes.iloc[i - 1])
+                plan = plans[i - 1]
                 cash, cost, change = execute(p, i, plan, held, cash)
                 if name == "E":
                     loadings.update({s: (r.beta, r.sector) for s, r in plan.iterrows()})
@@ -154,6 +186,18 @@ def run(p, baseline=None):
             regime=by_regime,
             alerts=alerts,
         )
+        if name in ("B", "E"):
+            stress_cases[name] = [
+                dict(
+                    bps=0,
+                    total=nav[-1] - 1,
+                    drawdown=reports[name]["drawdown"],
+                    fees=fees,
+                )
+            ]
+            stress_cases[name].extend(
+                stress(p, plans, start, cash0, bps) for bps in (5, 10, 20)
+            )
         if name == "E":
             last_held = held.copy()
             pnl = attribution.tolist()
@@ -187,6 +231,8 @@ def run(p, baseline=None):
     return dict(
         dates=bench.index.strftime("%Y-%m-%d").tolist(),
         stats=reports,
+        periods=periods(paths),
+        stress=stress_cases,
         paths={k: v.round(7).tolist() for k, v in paths.items()},
         picks=json.loads(latest.reset_index(names="code").to_json(orient="records")),
         industry=latest.groupby("industry").weight.sum().to_dict(),
@@ -201,21 +247,47 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--demo", action="store_true")
     mode.add_argument("--csv", type=Path)
+    mode.add_argument(
+        "--cache", action="store_true", help="仅加载本机可信的 data/ 缓存"
+    )
     parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
     if args.demo and args.baseline:
         parser.error("示例与真实基准不可混用")
-    data = demo() if args.demo else pd.read_csv(args.csv, dtype={"code": str})
+    excluded = 0
+    if args.cache:
+        data, excluded = cache_history(ROOT / "data")
+    else:
+        data = demo() if args.demo else pd.read_csv(args.csv, dtype={"code": str})
     base = (
         pd.read_csv(args.baseline, index_col=0, parse_dates=True)["strategy"]
         if args.baseline
         else None
     )
-    result = run(prepare(data), base)
+    if base is not None and (
+        not isinstance(base.index, pd.DatetimeIndex) or not base.index.is_unique
+    ):
+        parser.error("原版净值日期无效或重复")
+    prepared = prepare(data)
+    result = run(prepared, base)
+    result["source"] = dict(
+        cache=args.cache,
+        excluded=excluded,
+        stocks=len(prepared["close"].columns),
+        days=len(prepared["close"]),
+        rows=len(data),
+    )
     result["demo"] = args.demo
-    out = ROOT / "output" / ("v3-demo" if args.demo else "v3")
+    out = (
+        ROOT
+        / "output"
+        / ("v3-demo" if args.demo else "v3-cache" if args.cache else "v3")
+    )
     out.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    pd.DataFrame(result["paths"], index=result["dates"]).to_csv(
+        out / "nav.csv", index_label="date", encoding="utf-8-sig"
+    )
     (out / "results.json").write_text(raw, encoding="utf8")
     template = (ROOT / "v3_dashboard.html").read_text(encoding="utf8")
     html = template.replace("/*DATA*/null", raw.replace("<", "\\u003c"))

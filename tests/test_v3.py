@@ -129,7 +129,7 @@ class ResearchTests(unittest.TestCase):
     def test_no_future(self):
         changed = self.data.copy()
         later = changed.date > self.p["close"].index[300]
-        changed.loc[later, ["close", "benchmark", "volume"]] *= 2
+        changed.loc[later, ["open", "high", "low", "close", "benchmark", "volume"]] *= 2
         pd.testing.assert_frame_equal(
             dual.scores(dual.prepare(changed), 300), self.frame
         )
