@@ -98,13 +98,14 @@ def startup_check(cfg):
     scan_dirs = [BASE]
     for root, dirs, files in os.walk(BASE):
         dirs[:] = [d for d in dirs if d not in ("data", "state", "output", "logs",
-                                                "_origin", "__pycache__")]
+                                                "_origin", "__pycache__", "tests", ".venv", ".git")]
         for fn in files:
             if not fn.endswith((".py", ".yaml", ".json")):
                 continue
             p = os.path.join(root, fn)
             try:
-                lines = io.open(p, encoding="utf-8", errors="ignore").read().splitlines()
+                with io.open(p, encoding="utf-8", errors="ignore") as f:
+                    lines = f.read().splitlines()
             except Exception:
                 continue
             in_forbidden_def = False
@@ -129,16 +130,15 @@ def startup_check(cfg):
     # 4) 行情接口新鲜度（休市日只验证可用性）
     import quotes
     ok_q, why_q = quotes.freshness_check()
-    if not ok_q and "日期" not in why_q and "休市" not in why_q:
-        # 盘中过期才致命；休市日的日期类提示放行（由 rebalance 闸门兜底）
-        if "延迟" in why_q or "无返回" in why_q or "无法解析" in why_q:
-            return False, why_q
+    if not ok_q:
+        return False, why_q
 
     # 5) 账户状态文件完整
     acc_p = os.path.join(STATE, "account.json")
     if os.path.exists(acc_p):
         try:
-            st = json.load(open(acc_p, encoding="utf-8"))
+            with open(acc_p, encoding="utf-8") as f:
+                st = json.load(f)
             for k in ("init_cash", "cash", "positions"):
                 if k not in st:
                     return False, f"account.json 缺字段 {k}"
@@ -272,7 +272,17 @@ def main():
     a = ap.parse_args()
 
     import yaml
-    cfg = yaml.safe_load(open(CFG_RUNTIME, encoding="utf-8")) or {}
+    with open(CFG_RUNTIME, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+
+    if a.init_account:
+        import sim
+        if any(os.path.exists(p) for p in (sim.ACC, sim.TRD, sim.NAVF, sim.CLOSED)):
+            log("已有账户或流水，保留原文件。")
+            return 0 if os.path.exists(sim.ACC) else 2
+        sim.init_account(float(cfg["v1"]["account"]["init_cash"]))
+        log("模拟账户初始化完成。")
+        return 0
 
     # ---- 0) 启动自检（任何失败即停，不带病运行）----
     ok, why = startup_check(cfg)
@@ -284,22 +294,11 @@ def main():
 
     import sim
 
-    # ---- 1) 账户初始化 / 状态 ----
-    if a.init_account:
-        st = sim.init_account(float(cfg["v1"]["account"]["init_cash"]), reset=True)
-        log(f"[账户] 已初始化：现金 {st['cash']:,.0f}，持仓 0，状态目录 {STATE}")
-        snap = sim.snapshot(st)
-    else:
-        acc_p = os.path.join(STATE, "account.json")
-        if not os.path.exists(acc_p):
-            log("[账户] 不存在 → 自动初始化 100 万")
-            st = sim.init_account(float(cfg["v1"]["account"]["init_cash"]), reset=True)
-        else:
-            st = sim.init_account()
-        snap = sim.snapshot(st)
-        log(f"[账户] 总资产 {snap['total']:,.2f}（现金 {snap['cash']:,.2f} + "
-            f"持仓 {snap['mv']:,.2f}）｜持仓 {snap['n_pos']} 只｜"
-            f"总收益率 {snap['total_ret']:+.2f}%")
+    if not os.path.exists(sim.ACC):
+        log("请先执行 --init-account 初始化账户")
+        return 2
+    st = sim.load()
+    snap = sim.snapshot(st)
     if a.status:
         ok_r, detail = reconcile(cfg)
         log(f"[核对] {'PASS' if ok_r else 'FAIL'} {detail}")
@@ -363,6 +362,7 @@ def main():
     snap = sim.snapshot(st)
     alerts = risk_alerts(cfg, snap)
     if a.dry_run:
+        sim.preview()
         log("[演练] dry-run：不成交。当前持仓与清单差异由调仓逻辑正常处理，此处不执行。")
         rebalance_result = "DRY_RUN：未执行调仓"
     else:
@@ -370,8 +370,11 @@ def main():
         ok_rb, msg = sim.rebalance(st, reason=reason, force=a.force_window)
         rebalance_result = msg
         log(f"[调仓] {'OK' if ok_rb else '拒绝'}: {str(msg)[:400]}")
-        st = sim.init_account()
+        if not ok_rb:
+            return 2
+        st = sim.load()
         snap = sim.mark(st)
+        alerts = risk_alerts(cfg, snap)
 
     # ---- 6) 核对 + 日报 ----
     ok_r, detail = reconcile(cfg)

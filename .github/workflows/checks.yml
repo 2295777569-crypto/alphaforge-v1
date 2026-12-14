@@ -19,4 +19,6 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python tests/test_v1_fixes.py
       - run: python tests/test_sim_pnl_v1.py
+      - run: python tests/test_v3.py
+      - run: python research.py --demo
       - run: node --test tests/performance.test.js

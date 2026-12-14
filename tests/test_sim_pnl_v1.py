@@ -43,7 +43,7 @@ os.makedirs(sim.SIM, exist_ok=True)
 os.makedirs(sim.OUT, exist_ok=True)
 
 # —— 适配 3：每票一个独立行业（F8 约束可行性；真实行业分布见 stock_info.pkl）——
-_TEST_CODES = ["%06d" % i for i in range(1000, 1020)] + \
+_TEST_CODES = ["60%04d" % i for i in range(1000, 1020)] + \
               ["00%04d" % i for i in range(2000, 2020)] + \
               ["600519", "000001"]
 _si = pd.DataFrame([{"code": c, "name": "测试股" + c, "board": "main",

@@ -31,7 +31,9 @@ import os, sys, json, csv, time, argparse, datetime as dt
 import pandas as pd
 
 import quotes
+import math
 import risk_weights as RW
+from costs import COMM_RATE, COMM_MIN, STAMP_RATE, fee_of
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 # 【V1.0 冻结 · 2026-10-21】独立状态目录：与 quant/sim 完全隔离，
@@ -52,8 +54,6 @@ CLS_FIELDS = ["平仓时间", "代码", "名称", "股数", "建仓时间", "买
               "买入金额", "卖出金额", "买入费用", "卖出费用", "毛盈亏", "净盈亏",
               "收益率%", "持股天数", "平仓原因"]
 
-COMM_RATE, COMM_MIN = 2.5e-4, 5.0
-STAMP_RATE = 5e-4
 for _d in (SIM, LOGS):
     os.makedirs(_d, exist_ok=True)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -92,7 +92,7 @@ def stock_info_map():
         p = os.path.join(DATA, "stock_info.pkl")
         if os.path.exists(p):
             si = pd.read_pickle(p)
-            si = si.set_index(si["code"].astype(str))
+            si = si.set_index(si["code"].astype(str).str[-6:].str.zfill(6))
             _STOCK_INFO = si
         else:
             _STOCK_INFO = pd.DataFrame(columns=["code", "limit_pct", "industry"])
@@ -128,12 +128,13 @@ def _v1_cfg():
     import yaml
     p = os.path.join(BASE, "config.yaml")
     try:
-        return yaml.safe_load(open(p, encoding="utf-8")) or {}
+        with open(p, encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
     except Exception:
         return {}
 
 
-def _tradable_guard(sym, side, q):
+def _tradable_guard(sym, side, q, now=None):
     """F4/F5 成交前保守校验。返回 (ok, reason)。
 
     · 停牌（halted）→ 不可成交（估值才允许用昨收）
@@ -142,8 +143,19 @@ def _tradable_guard(sym, side, q):
     """
     if q is None:
         return False, "取不到实时行情，拒绝按陈旧价格成交（F5 保守规则）"
+    if not math.isfinite(q.get("price") or 0) or not math.isfinite(q.get("chg") or 0):
+        return False, "行情数值异常"
     if q.get("halted"):
         return False, "该股停牌中，不可成交（F5：停牌不许按昨收记账）"
+    if GATE_ENABLED:
+        clock = now or dt.datetime.now()
+        try:
+            stamp = dt.datetime.fromisoformat(q["date"] + " " + q["time"])
+            age = (clock - stamp).total_seconds()
+        except (TypeError, ValueError, KeyError):
+            return False, "个股行情时间戳无效"
+        if stamp.date() != clock.date() or not -60 <= age <= quotes.MAX_QUOTE_AGE_MIN * 60:
+            return False, "个股行情时间异常或过期"
     lp = limit_pct_of(sym) * 100.0
     chg = q.get("chg")
     if chg is None:
@@ -182,10 +194,6 @@ def now_str():
 def code6(sym):
     return sym[2:] if len(sym) > 6 else sym
 
-
-def fee_of(amount, side):
-    c = max(amount * COMM_RATE, COMM_MIN)
-    return round(c + (amount * STAMP_RATE if side == "sell" else 0.0), 2)
 
 
 _LAST_CLOSE = None
@@ -228,8 +236,16 @@ def init_account(cash=1_000_000.0, reset=False):
     st = {"init_cash": float(cash), "cash": float(cash), "positions": {},
           "created_at": now_str(), "last_mark": None, "rebalance_at": None,
           "order_ids": []}          # F3：幂等订单登记簿
+    if reset:
+        import shutil
+        files = [p for p in (ACC, TRD, NAVF, CLOSED) if os.path.exists(p)]
+        if files:
+            backup = os.path.join(SIM, "backup", dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+            os.makedirs(backup)
+            for path in files:
+                shutil.copy2(path, backup)
     save(st)
-    for p in (TRD, NAVF):
+    for p in (TRD, NAVF, CLOSED):
         if os.path.exists(p) and reset:
             os.remove(p)
     return st
@@ -244,7 +260,8 @@ def _migrate_trades():
     """
     if not os.path.exists(TRD):
         return
-    raw = open(TRD, encoding="utf-8-sig").read().strip().splitlines()
+    with open(TRD, encoding="utf-8-sig") as f:
+        raw = f.read().strip().splitlines()
     if not raw:
         return
     head = [h.strip() for h in raw[0].split(",")]
@@ -325,6 +342,11 @@ def cum_fee():
 
 
 # ------------------------------------------------------------------ 估值
+def available(p, today):
+    locked = p.get("locked_shares", p["shares"]) if p.get("buy_date") == today else 0
+    return max(0, p["shares"] - locked)
+
+
 def snapshot(st):
     """实时估值 → 账户全景"""
     syms = list(st["positions"])
@@ -344,7 +366,7 @@ def snapshot(st):
         chg = q.get(sym, {}).get("chg", 0.0)
         rows.append({
             "sym": sym, "code": code6(sym), "name": p["name"],
-            "shares": p["shares"], "avail": p["shares"] - (p["shares"] if p.get("buy_date") == today else 0),
+            "shares": p["shares"], "avail": available(p, today),
             "cost": round(p["cost"], 3), "price": round(px, 3),
             "chg": chg, "mv": round(mv_i, 2),
             "pnl": round(mv_i - cost_i, 2),
@@ -477,13 +499,31 @@ def buy(st, sym, shares, reason="手动买入", price=None, force=False, now=Non
         reason = reason + FORCE_TAG
     px, nm, q = _pxq(sym, price)
     # F4/F5 停牌与涨跌停守卫（force 只放行"窗口闸门"，不放行这两类不可成交）
-    ok_g, why_g = _tradable_guard(sym, "buy", q)
+    ok_g, why_g = _tradable_guard(sym, "buy", q, now)
     if not ok_g:
         log_event("WARN", "buy_blocked", f"{code6(sym)} {shares}股 {why_g}")
         return False, {"blocked": True, "gate": True, "code": code6(sym),
                        "name": st["positions"].get(sym, {}).get("name", sym),
                        "shares": 0, "value": 0.0, "reason": why_g}
     oid = _order_id(st, sym, "buy", shares, sig_date or str(dt.date.today()))
+    if oid not in st.get("order_ids", []):
+        # Apply the same limits to manual orders, repeated buys and automated fills.
+        held = st["positions"]
+        marks = quotes.fetch(list(held)) if held else {}
+        values = {}
+        for key, pos in held.items():
+            mark = px if key == sym else marks.get(key, {}).get("price")
+            if not mark or not math.isfinite(mark) or mark <= 0:
+                return False, "持仓缺少有效估值，暂停加仓"
+            values[key] = pos["shares"] * mark
+        nav = st["cash"] + sum(values.values()) - fee_of(px*shares, "buy")
+        strategy = _v1_cfg()["strategy"]
+        sector = industry_of(sym)
+        used = sum(v for key,v in values.items() if industry_of(key)==sector)
+        if (not math.isfinite(px) or px <= 0 or
+                values.get(sym, 0) + shares*px > nav * strategy["max_pos_weight"] + 1e-6 or
+                used + shares*px > nav * strategy["industry_cap"] + 1e-6):
+            return False, "价格异常或超过单股、行业额度"
     if not _register_order(st, oid):
         return False, {"blocked": True, "dup": True, "code": code6(sym),
                        "name": st["positions"].get(sym, {}).get("name", sym),
@@ -498,6 +538,9 @@ def buy(st, sym, shares, reason="手动买入", price=None, force=False, now=Non
     p = st["positions"].get(sym)
     if p:
         tot_cost = p["cost"] * p["shares"] + amt + fee
+        today = dt.date.today().isoformat()
+        p["locked_shares"] = p["shares"] - available(p, today) + shares
+        p["buy_date"] = today
         p["shares"] += shares
         p["cost"] = tot_cost / p["shares"]
         p["buy_fee"] = round(p.get("buy_fee", 0.0) + fee, 2)
@@ -520,7 +563,7 @@ def sell(st, sym, shares, reason="手动卖出", force=False, now=None, sig_date
     if not p:
         return False, "没有这只票的持仓"
     today = dt.date.today().isoformat()
-    avail = p["shares"] - (p["shares"] if p.get("buy_date") == today else 0)
+    avail = available(p, today)
     orig = int(shares)
     shares = int(min(shares, avail) // 100 * 100) if shares < avail else int(avail)
     if shares <= 0:
@@ -537,7 +580,7 @@ def sell(st, sym, shares, reason="手动卖出", force=False, now=None, sig_date
         reason = reason + FORCE_TAG
     px, nm, q = _pxq(sym)
     # F4/F5 停牌与跌停守卫（force 只放行"窗口闸门"）
-    ok_g, why_g = _tradable_guard(sym, "sell", q)
+    ok_g, why_g = _tradable_guard(sym, "sell", q, now)
     if not ok_g:
         log_event("WARN", "sell_blocked", f"{code6(sym)} {shares}股 {why_g}")
         return False, {"blocked": True, "gate": True, "code": code6(sym),
@@ -657,6 +700,10 @@ def _picks_stale_msg(pk):
     return None
 
 
+def signal_due(previous, signal, dates, step):
+    return not previous or len({d for d in dates if previous < d <= signal}) >= step
+
+
 def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=False, now=None,
               sig_date=None):
     pk = os.path.join(OUT, "picks.csv")
@@ -675,7 +722,7 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
 
     # ---- 闸门 3（V1.0 新增）：行情时间戳过期 → 安全暂停，不产生新订单 ----
     ok_q, why_q = quotes.freshness_check()
-    if not ok_q and not force:
+    if not ok_q:
         log_event("ERROR", "quote_stale", why_q)
         return False, why_q + "（F6：行情过期，进入安全暂停，未产生任何成交）"
 
@@ -686,8 +733,25 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
         reason = reason + FORCE_TAG
     targets = [(quotes._norm(str(r["代码"]).zfill(6)), float(r["综合分"]))
                for _, r in df.iterrows()]
-    # 信号日期（幂等订单号的一部分）：优先显式传入，否则取清单 mtime 日期
-    if sig_date is None:
+    # 正常模式下由清单元数据决定信号日，避免复制文件改变订单号。
+    if GATE_ENABLED:
+        try:
+            with open(os.path.join(OUT, "summary.json"), encoding="utf-8") as f:
+                sig_date = json.load(f)["signal_date"]
+            with open(os.path.join(DATA, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+            if (meta.get("last_date") != sig_date or not meta.get("fresh")
+                    or sig_date >= (now or dt.datetime.now()).date().isoformat()):
+                return False, "信号或行情日期不符合次日执行条件"
+            previous = st.get("rebalance_at")
+            if previous:
+                dates = pd.read_pickle(os.path.join(DATA, "daily.pkl"))["date"].drop_duplicates()
+                days = pd.to_datetime(dates).dt.strftime("%Y-%m-%d")
+                if not signal_due(previous, sig_date, days, _v1_cfg()["backtest"]["rebalance_days"]):
+                    return True, "未到调仓周期，保留原持仓"
+        except (OSError, KeyError, ValueError, TypeError) as e:
+            return False, f"无法确认信号日期或调仓周期：{e}"
+    elif sig_date is None:
         sig_date = dt.date.fromtimestamp(os.path.getmtime(pk)).isoformat()
 
     if position is None:
@@ -697,8 +761,8 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
     snap0 = snapshot(st)
     equity = snap0["total"]
     # 【F8 · V1.0】目标权重走组合层约束：单票 ≤ max_pos_weight（config，0.05）、
-    #   行业 ≤ industry_cap（0.20），迭代 cap + 按比例再分配（risk_weights.py）。
-    #   旧实现 cap=0.07 写死且无行业约束；不可行时记现金间隙，不静默违反。
+    #   行业 ≤ industry_cap（0.20），剩余额度保留现金。
+
     cfg = _v1_cfg()
     scfg = cfg.get("strategy", {}) or {}
     cap = float(scfg.get("max_pos_weight", 0.05))
@@ -706,15 +770,11 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
     w0 = {s: min(cap, position / max(len(targets), 1)) for s, _ in targets}
     ind_map = {s: industry_of(s) for s, _ in targets}
     # 迭代 cap + 按比例再分配；status=INFEASIBLE/NOT_CONVERGED 时差额记现金残余
-    w_s, cstatus, cinfo = RW.constrained_weights(w0, ind_map, max_stock=cap, max_ind=ind_cap)
-    w = {k: float(v) for k, v in w_s.items()}
-    cinfo = dict(cinfo)
-    cinfo["status"] = cstatus
-    if cstatus != "OK":
-        log_event("ERROR", "constraint_" + cstatus.lower(),
-                  f"权重约束状态 {cstatus}: {cinfo.get('reason','')}，"
-                  f"现金残余 {cinfo.get('cash_residual', 0):.4f}")
-    st["last_constraint_diag"] = cinfo
+    if not targets or len(w0) != len(targets):
+        return False, "清单为空或代码重复"
+    w = RW.capped_allocation(w0, ind_map, position, cap, ind_cap).to_dict()
+    st["last_constraint_diag"] = {"cash_residual": max(0, position - sum(w.values())),
+                                  "allocated": sum(w.values())}
 
     px_map = {}
     for s, _ in targets:
@@ -723,7 +783,7 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
         except Exception:
             px_map[s] = None
     for s, p in st["positions"].items():
-        px_map.setdefault(s, p["cost"])
+        px_map.setdefault(s, next(r["price"] for r in snap0["positions"] if r["sym"] == s))
 
     def mv_of(sym):
         p = st["positions"].get(sym)
@@ -764,6 +824,7 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
     for s, _ in targets:
         px = px_map.get(s)
         if not px:
+            failed.append(f"{s} 缺报价")
             continue
         tgt = equity * w[s]
         cur = (st["positions"].get(s, {}) or {}).get("shares", 0) * px
@@ -773,7 +834,12 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
     scale = min(1.0, budget / need) if need > 0 else 0.0
 
     for s, (px, sh) in plan.items():
-        sh = int(sh * scale // 100 * 100)
+        # Retained holdings (including T+1 locks) consume industry headroom.
+        used = sum(mv_of(k) for k in st["positions"] if industry_of(k) == ind_map[s])
+        # Reserve estimated commissions before rounding to round lots.
+        net = st["cash"] + sum(mv_of(k) for k in st["positions"]) - fee_of(sh*px, "buy")
+        room = max(0, min(net * ind_cap - used, net * cap - mv_of(s)))
+        sh = int(min(sh * scale, room / px) // 100 * 100)
         if sh > 0:
             ok, res = buy(st, s, sh, reason=reason, force=force, now=now,
                           sig_date=sig_date)
@@ -790,6 +856,8 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
               "failed": failed, "keep_mv": round(keep_mv, 2),
               "target_mv": round(equity * position, 2), "scale": round(scale, 3)}
     st["last_rebalance"] = detail
+    if sold_rows or bought_rows or (not (failed or blocked) and all(px_map.get(s) for s in w)):
+        st["rebalance_at"] = sig_date
     save(st)
 
     realized = sum(r["net"] for r in sold_rows)
@@ -803,7 +871,7 @@ def rebalance(st, top_n=None, position=None, reason="按清单调仓", force=Fal
                 + ("…" if len(blocked) > 6 else ""))
     if failed:
         msg += f"。另有 {len(failed)} 项未完成"
-    return True, msg
+    return bool(sold_rows or bought_rows or not (failed or blocked)), msg
 
 
 # ------------------------------------------------------------------ CLI
@@ -905,12 +973,12 @@ def preview(top_n=None, position=None):
     s = snapshot(st)
     held = {r["sym"]: r for r in s["positions"]}
     today = dt.date.today().isoformat()
-    st_at = {sym: p.get("buy_date") for sym, p in st["positions"].items()}
+
 
     sells, buys, hold = [], [], []
     for r in s["positions"]:
         if r["sym"] not in targets:
-            locked = st_at.get(r["sym"]) == today
+            locked = not r["avail"]
             fee = fee_of(r["price"] * r["shares"], "sell")
             est = (r["price"] - r["cost"]) * r["shares"] - fee
             sells.append({**r, "fee": fee, "est": round(est, 2),

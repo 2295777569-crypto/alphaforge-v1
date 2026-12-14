@@ -1,0 +1,88 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AlphaForge V3 · 双策略研究</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
+nav,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+nav{padding:17px 0}strong{font-size:21px}i{color:#64dec5;margin-right:10px}
+small,p{color:#556e85;line-height:1.65}nav small{color:#afd3ed}
+#tag{background:#fff0c8;color:#854b0a;padding:6px 12px;border-radius:6px}
+main{padding:24px 0}h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
+section{border:1px solid #dfe6ee;border-radius:13px;background:white;padding:18px;margin-top:14px;overflow:auto}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#cards{grid-template-columns:repeat(4,minmax(0,1fr))}b{display:block;font-size:26px;margin-top:6px}
+.chart{height:340px;overflow:hidden}table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:13px;text-align:right}
+td,th{padding:10px;border-bottom:1px solid #e8eef5}th{color:#567086;font-weight:500}td:first-child,th:first-child{text-align:left}
+tr:hover,.focus{background:#edf6ff}summary{cursor:pointer;color:#2259a9}button{padding:7px 12px;background:white;color:#2455ac;border:1px solid #bfd4ee;border-radius:6px;cursor:pointer}
+@media(max-width:740px){.grid{grid-template-columns:100%;gap:0}#cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}section{padding:10px;margin-top:9px}b{font-size:20px}.chart{height:310px}}
+</style>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V3.0</small></strong><small>双策略研究　/　只读报告</small></nav></header>
+<main><div class="row"><div><h1>核心组合 × Alpha 增强</h1><small id="dates"></small></div><span id="tag"></span></div>
+<div class="grid" id="cards"></div>
+<section><div class="row"><h2>累计收益</h2><button id="toggle">显示全部组合</button></div><div id="curve" class="chart"></div>
+<small>点击图例切换曲线。E 为 12 只核心 + 8 只 Alpha 的目标组合，名额不足或行业集中时保留现金。</small></section>
+<section><h2>滚动回测对照</h2><div id="stats"></div><p id="baseline"></p>
+<details><summary>市场状态与风险预警</summary><div id="regime"></div><small>以上按前一日趋势及波动投票分组复合计算。预警为日跌幅达到 3% 或回撤达到 15% 的记录日数。</small></details></section>
+<div class="grid"><section><h2>E 组合 · 收益归因</h2><div id="pnl" class="chart"></div><small>相对初始资金的累计贡献，市场项含持股无风险收益。个股项含未解释变动。</small></section>
+<section><h2>最新信号 · 行业目标权重</h2><div id="sectors" class="chart"></div><small id="cash"></small></section></div>
+<section><h2>最新信号 · 目标持仓</h2><small>核心按滚动 IC 评分，Alpha 按八项特征的平均百分位排序。风险贡献使用近 60 日协方差。</small><div id="picks"></div></section>
+<div class="grid"><section><h2>目标持仓 · 60 日相关性</h2><div id="corr" class="chart"></div><small>横纵轴对应持仓表序号，悬停查看代码与相关系数。</small></section>
+<section><h2>下次调仓预演</h2><small>以最新收盘价测算 E 组合目标差额。未计次日价格变化、可成交性和现金限制，不生成订单。</small><div id="orders" style="max-height:340px;overflow:auto"></div></section></div>
+</main>
+<script>/*ECHARTS*/</script>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+if(!data) el('tag').textContent='请运行 python research.py --demo 并打开生成的报告';
+else render(data);
+function render(d){
+ const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态'};
+ const table=(id,head,rows)=>{
+   const t=document.createElement('table');el(id).append(t);
+   [head,...rows].forEach((row,i)=>{
+     const tr=t.insertRow();if(row[0]===names.E)tr.className='focus';
+     row.forEach(v=>{const c=document.createElement(i?'td':'th');c.textContent=v;tr.append(c)});
+   });
+ };
+ el('tag').textContent=d.demo?'合成示例 · 非实际业绩':'本地历史数据 · 研究回测';
+ el('dates').textContent=d.dates[0]+' — '+d.dates.at(-1)+'　/　每 20 个记录日调仓';
+ const s=d.stats.E;
+ for(const [title,v] of [['E · 年化收益',pct(s.annual)],['最大回撤',pct(s.drawdown)],['市场 Beta',fmt(s.beta)],['年化回归 Alpha',pct(s.alpha)]]){
+   const box=document.createElement('section');box.textContent=title;
+   const b=document.createElement('b');b.textContent=v;box.append(b);el('cards').append(box);
+ }
+ const plots=[];
+ function draw(id,opt){
+   const chart=echarts.init(el(id));plots.push(chart);
+   chart.setOption({animation:false,tooltip:{trigger:'axis',renderMode:'richText',confine:true},
+     grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
+ }
+ const paths=Object.entries(d.paths);
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',基准:'#71829c'};
+ const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','C','E','基准'].includes(k)]))},
+   xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
+   series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
+     data:v.map(n=>+((n-1)*100).toFixed(2))}))});
+ el('toggle').onclick=()=>curve.dispatchAction({type:'legendAllSelect'});
+ table('stats',['组合','年化','年化超额','最大回撤','夏普','信息比率','卡玛','日胜率','Beta','累计换手','费用 / 元'],
+   Object.entries(d.stats).map(([k,v])=>[names[k],pct(v.annual),pct(v.excess),pct(v.drawdown),fmt(v.sharpe),fmt(v.ir),fmt(v.calmar),pct(v.wins),fmt(v.beta),pct(v.turnover),fmt(v.fees)]));
+ el('baseline').textContent=d.stats.A?'A 取自外部净值，费用与换手未提供。':'A 原版净值未提供，未参与比较。';
+ table('regime',['组合','极弱','偏弱','震荡','强势','预警日'],Object.entries(d.stats).filter(([k])=>k!=='A').map(([k,v])=>[names[k],...[0,1,2,3].map(i=>pct(v.regime[i])),v.alerts.length]));
+ function bars(id,labels,values){
+   draw(id,{xAxis:{type:'value',axisLabel:{formatter:'{value}%'}},yAxis:{type:'category',data:labels},
+     series:[{type:'bar',barMaxWidth:30,data:values.map(v=>({value:+(v*100).toFixed(3),itemStyle:{color:v<0?'#c96653':'#228d89'}}))}]});
+ }
+ bars('pnl',['市场','行业','个股','费用'],d.attribution);
+ bars('sectors',Object.keys(d.industry),Object.values(d.industry));
+ el('cash').textContent='现金目标 '+pct(Math.max(0,1-d.picks.reduce((a,r)=>a+r.weight,0)));
+ table('picks',['序号','代码','组合','行业','目标权重','风险贡献','市场 Beta','Alpha 评分','核心评分','20 日残差','60 日残差'],d.picks.map((v,i)=>[i+1,v.code,v.side,v.industry,pct(v.weight),pct(v.risk),fmt(v.beta),pct(v.Alpha),pct(v.Beta),pct(v.残差20),pct(v.残差60)]));
+ table('orders',['代码','差额 / 股','预计费用 / 元'],d.orders.map(([s,n,f])=>[s,n>0?'+'+n:n,fmt(f)]));
+ const axis={type:'category',data:d.picks.map((_,i)=>String(i+1))};
+ draw('corr',{xAxis:axis,yAxis:axis,visualMap:{min:-1,max:1,show:false,inRange:{color:['#c66652','#f4f7fa','#2258ab']}},
+   tooltip:{renderMode:'richText',confine:true,formatter:({value:[x,y,r]})=>d.picks[x].code+' / '+d.picks[y].code+'  '+r},
+   series:[{type:'heatmap',data:d.correlation.flatMap((row,i)=>row.map((v,j)=>[j,i,v]))}]});
+ window.onresize=()=>plots.forEach(c=>c.resize());
+}
+</script></html>

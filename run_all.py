@@ -104,22 +104,14 @@ def main():
     corr.to_csv(os.path.join(OUT, "factor_corr.csv"), encoding="utf-8-sig")
 
     # ---------------- 回测 ----------------
-    # 【F7a · V1.0 冻结】因子清单以 config.factors_frozen 为准（冻结不漂移）；
-    # 未配置时回退到当日分级结果。分级仍计算并落盘 factor_eval.csv 供对照，
+    # 【F7a · V1.0 冻结】因子清单以 config.v1.factors_frozen 为准（冻结不漂移）；
+    # 未配置时停止。分级仍计算并落盘 factor_eval.csv 供对照，
     # 但**不参与选股**——防止"数据一更新，因子集悄悄变了"。
     perf = {}
-    frozen = cfg.get("factors_frozen") or []
-    graded = [f for f in res["factor"]
-              if res.loc[res.factor == f, "grade"].iloc[0] in ("A-可用", "B-观察")]
-    if frozen:
-        missing = [f for f in frozen if f not in set(res["factor"])]
-        if missing:
-            raise SystemExit(f"[F7a] 冻结因子不在因子库: {missing}（拒绝降级运行）")
-        use = [f for f in frozen if f in set(graded)]
-        print(f"      [F7a] 冻结清单 {len(frozen)} 个，其中当日仍达 A/B 级 {len(use)} 个"
-              f"（分级仅供参考，不参与选股）", flush=True)
-    else:
-        use = graded
+    frozen = cfg["v1"]["factors_frozen"]
+    if not frozen or any(f not in F or not FA.PIT_SAFE.get(f) for f in frozen):
+        raise SystemExit("[F7a] 冻结因子缺失或非历史可用")
+    use = frozen
     if not a.skip_backtest and len(use) >= 3:
         print(f"[4/5] 回测（{len(use)} 个候选因子）...", flush=True)
         curve, eq_all, perf, trades, ic_df = BT.run(F, close, ret, cfg, names=use, amount=amt[keep])
@@ -137,12 +129,14 @@ def main():
     # ---------------- 今日选股 ----------------
     print("[5/5] 今日选股 ...", flush=True)
     # 【F7a】选股因子 = 冻结清单 ∩ PIT_SAFE（财务等无 vintage 因子永远排除）
-    names = [f for f in (frozen if frozen else res["factor"]) if FA.PIT_SAFE.get(f)]
+    names = frozen
     if ic_df is None:
-        ic_df = BT.build_ic_matrix(F, fwd[10], [f for f in F if FA.PIT_SAFE[f]])
+        ic_df = BT.build_ic_matrix(F, fwd[10], names)
     w = BT.ic_weights(ic_df, len(close) - 1, 250, cfg["composite"]["top_k_factors"],
                       cfg["composite"]["max_weight"])
-    w = {k: v for k, v in w.items() if k in names} if w is not None else {}
+    if w is None:
+        raise SystemExit("有效因子不足，无法满足权重上限")
+    w = w.to_dict()
 
     # 打分权重 100% 来自通过 IC/IR 门槛的价量因子。
     # PE/PB 的 IC 在本样本里是负的（成长/高估值占优），把没通过检验的因子塞进打分

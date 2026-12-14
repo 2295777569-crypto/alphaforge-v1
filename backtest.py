@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 import factors as FA
+from risk_weights import factor_weights, capped_allocation
 from evaluate import ic_series as _ic_series
 
 EPS = 1e-12
@@ -51,9 +52,7 @@ def ic_weights(ic_df, t_idx, lookback=250, top_k=12, max_w=0.25, fwd_period=IC_F
     if len(m) < 2:
         return None
     s = m.sort_values(ascending=False).head(top_k)
-    w = s / s.sum()
-    w = w.clip(upper=max_w)
-    return w / w.sum()
+    return factor_weights(s, max_w)
 
 
 def neutralized_block(F, names, size_df, vol_df, ncfg, sl):

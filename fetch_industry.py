@@ -191,6 +191,13 @@ def main():
 
     # ---- 合并进 stock_info.pkl（先备份，保证可逆）----
     si_path = os.path.join(DATA, "stock_info.pkl")
+    if not os.path.exists(si_path):
+        universe = pd.read_pickle(os.path.join(DATA, "universe.pkl"))
+        si = universe[["symbol", "name"]].rename(columns={"symbol":"code"}).copy()
+        si["limit_pct"] = si.code.map(lambda c: .30 if c.startswith("bj") else
+                                      .20 if c.startswith(("sh688", "sz30")) else .10)
+        si.loc[si.name.str.contains("ST", na=False) & si.limit_pct.eq(.10), "limit_pct"] = .05
+        si.to_pickle(si_path)
     if os.path.exists(si_path):
         bak = si_path + ".phase6_bak"
         if not os.path.exists(bak):
