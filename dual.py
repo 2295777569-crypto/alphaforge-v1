@@ -9,6 +9,7 @@ import yaml
 import backtest
 import backtest2
 import factors
+import evaluate
 from risk_weights import capped_allocation
 
 ROOT = Path(__file__).resolve().parent
@@ -51,8 +52,38 @@ def demo(days=541, count=80):
 
 
 def prepare(data):
+    required = {
+        "date",
+        "code",
+        "industry",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "benchmark",
+        "eligible",
+        "buyable",
+        "sellable",
+    }
+    missing = required.difference(data.columns)
+    if missing:
+        raise ValueError("行情缺列 " + "、".join(sorted(missing)))
     d = data.copy()
+    for col in ("code", "industry"):
+        d[col] = d[col].astype("string").str.strip()
+        if d[col].isna().any() or d[col].eq("").any():
+            raise ValueError(f"{col} 不可为空")
+        d[col] = d[col].astype(str)
+    for col in required - {"code", "industry", "date"}:
+        d[col] = pd.to_numeric(d[col], errors="raise")
     d["date"] = pd.to_datetime(d.date, errors="raise")
+    if not d.date.eq(d.date.dt.normalize()).all():
+        raise ValueError("date 必须为日线日期，不含盘中时间")
+    if (d.high < d[["open", "close", "low"]].max(axis=1)).any() or (
+        d.low > d[["open", "close"]].min(axis=1)
+    ).any():
+        raise ValueError("最高价或最低价与开收盘价冲突")
     d = d.sort_values(["date", "code"])
     numeric = ["open", "high", "low", "close", "volume", "benchmark"]
     flags = ["eligible", "buyable", "sellable"]
@@ -86,9 +117,23 @@ def prepare(data):
     obs["peer"] = (g.transform("sum") - obs.r) / n.where(n >= 2)
     peer = obs.pivot(index="date", columns="code", values="peer")
     # No current share capital or current market-cap buckets applied to the past.
+    del obs, g, n
     fac = factors.build(d, None, bench)
     names = CFG["v1"]["factors_frozen"]
-    ic = backtest.build_ic_matrix(fac, factors.forward_returns(close, [10])[10], names)
+    # All 36 factors use the same forward return matrix. Rank it once.
+    forward_rank = evaluate.rank_rows(
+        factors.forward_returns(close, [10])[10].to_numpy()
+    )
+    ic = pd.DataFrame(
+        {
+            name: evaluate.rowcorr(
+                evaluate.rank_rows(fac[name].to_numpy()), forward_rank
+            )
+            for name in names
+        },
+        index=close.index,
+    )
+    del forward_rank
     _, timing = backtest2.market_state(close, CFG)
     return dict(
         close=close,
@@ -186,7 +231,7 @@ def portfolio(frame, name, votes):
     for side, n, budget in zip(["Alpha", "Beta"], reversed(counts), reversed(budgets)):
         if not n or not budget:
             continue
-        ranked = frame[side].dropna().drop(index=list(selected)).nlargest(n)
+        ranked = frame[side].drop(index=list(selected)).dropna().nlargest(n)
         for code in ranked.index:
             selected[code] = (side, budget / n)
     plan = frame.loc[list(selected)].copy()

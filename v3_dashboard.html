@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V3 · 双策略研究</title>
+<title>AlphaForge V3.1 · 双策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -17,11 +17,18 @@ td,th{padding:10px;border-bottom:1px solid #e8eef5}th{color:#567086;font-weight:
 tr:hover,.focus{background:#edf6ff}summary{cursor:pointer;color:#2259a9}button{padding:7px 12px;background:white;color:#2455ac;border:1px solid #bfd4ee;border-radius:6px;cursor:pointer}
 @media(max-width:740px){.grid{grid-template-columns:100%;gap:0}#cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}section{padding:10px;margin-top:9px}b{font-size:20px}.chart{height:310px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V3.0</small></strong><small>双策略研究　/　只读报告</small></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V3.1</small></strong><small>双策略研究　/　只读报告</small></nav></header>
 <main><div class="row"><div><h1>核心组合 × Alpha 增强</h1><small id="dates"></small></div><span id="tag"></span></div>
+<p id="source"></p>
 <div class="grid" id="cards"></div>
 <section><div class="row"><h2>累计收益</h2><button id="toggle">显示全部组合</button></div><div id="curve" class="chart"></div>
 <small>点击图例切换曲线。E 为 12 只核心 + 8 只 Alpha 的目标组合，名额不足或行业集中时保留现金。</small></section>
+<section><div class="row"><h2>12+8 组合 · 分段检验　<small id="kind"></small></h2>
+<label>对照组合　<select id="ref" style="padding:7px;color:#18488b;border:1px solid #c4d4ea;border-radius:6px"></select></label></div>
+<p id="summary"></p><div id="windows"></div>
+<small>每 60 个收益日分一段，差额为 E 减对照。尾段单独显示，不计入完整区间胜率。</small></section>
+<section><h2>额外交易成本压力测试</h2><div id="stress"></div>
+<small>在原佣金与印花税之外，对买卖双方分别按成交额加收费用并重算整手数量。1 bp = 0.01%，表中收益为全期累计值。</small></section>
 <section><h2>滚动回测对照</h2><div id="stats"></div><p id="baseline"></p>
 <details><summary>市场状态与风险预警</summary><div id="regime"></div><small>以上按前一日趋势及波动投票分组复合计算。预警为日跌幅达到 3% 或回撤达到 15% 的记录日数。</small></details></section>
 <div class="grid"><section><h2>E 组合 · 收益归因</h2><div id="pnl" class="chart"></div><small>相对初始资金的累计贡献，市场项含持股无风险收益。个股项含未解释变动。</small></section>
@@ -46,7 +53,28 @@ function render(d){
      row.forEach(v=>{const c=document.createElement(i?'td':'th');c.textContent=v;tr.append(c)});
    });
  };
- el('tag').textContent=d.demo?'合成示例 · 非实际业绩':'本地历史数据 · 研究回测';
+ el('tag').textContent=d.demo?'合成示例 · 非实际业绩':d.source.cache?'本地缓存 · 近似回放':'本地 CSV · 研究回测';
+ el('source').textContent=d.source.stocks+' 只股票　·　'+d.source.days+' 个行情日（含预热）　·　'+d.source.rows.toLocaleString()+' 条记录'+
+ (d.source.cache?'。使用当前行业与涨跌幅规则，剔除 '+d.source.excluded+' 只属性缺失股票。可能有幸存者偏差，不可据此判断真实超额收益。':'');
+ el('kind').textContent=el('tag').textContent;
+ const ref=el('ref');
+ for(const k of ['B','A','基准','C','D','F','G']){
+   if(d.paths[k])ref.add(new Option(names[k]||k,k));
+ }
+ const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
+ ref.onchange=()=>{
+   const k=ref.value;
+   const rows=d.periods.map(v=>[v.start+' → '+v.end,v.days+(v.complete?'':'（尾段）'),pct(v.returns.E),pct(v.returns[k]),pp(v.returns.E-v.returns[k])]);
+   const full=d.periods.filter(v=>v.complete);
+   const wins=full.filter(v=>v.returns.E>v.returns[k]).length;
+   const gain=d.paths.E.at(-1)-d.paths[k].at(-1);
+   el('summary').textContent='全期累计收益差 '+pp(gain)+'　·　'+(full.length?'完整区间胜率 '+pct(wins/full.length)+'（'+wins+' / '+full.length+'）':'暂无完整区间');
+   el('windows').replaceChildren();
+   table('windows',['区间','收益日','E 12+8',names[k]||k,'收益差'],rows);
+ };
+ ref.onchange();
+ table('stress',['单边附加成本','核心收益','12+8 收益','收益差','12+8 最大回撤','12+8 总费用 / 元'],
+   d.stress.E.map((v,i)=>[v.bps+' bp',pct(d.stress.B[i].total),pct(v.total),pp(v.total-d.stress.B[i].total),pct(v.drawdown),fmt(v.fees)]));
  el('dates').textContent=d.dates[0]+' — '+d.dates.at(-1)+'　/　每 20 个记录日调仓';
  const s=d.stats.E;
  for(const [title,v] of [['E · 年化收益',pct(s.annual)],['最大回撤',pct(s.drawdown)],['市场 Beta',fmt(s.beta)],['年化回归 Alpha',pct(s.alpha)]]){
