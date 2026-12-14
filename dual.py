@@ -1,0 +1,208 @@
+"""Read-only V3 research. All signal functions use data available by the close of T."""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+import backtest
+import backtest2
+import factors
+from risk_weights import capped_allocation
+
+ROOT = Path(__file__).resolve().parent
+CFG = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf8"))
+V3 = yaml.safe_load((ROOT / "v3_config.yaml").read_text(encoding="utf8"))
+STEP = CFG["backtest"]["rebalance_days"]
+RISK = CFG["strategy"]
+RF = V3["annual_rf"] / 252
+
+
+def demo(days=541, count=80):
+    rng = np.random.default_rng(33)
+    dates = pd.bdate_range("2022-01-03", periods=days)
+    market = rng.normal(0.00025, 0.011, days)
+    sector = np.arange(count) % 10
+    common = rng.normal(0, 0.006, (days, 10))[:, sector]
+    ret = (
+        market[:, None] * rng.uniform(0.5, 1.4, count)
+        + common
+        + rng.normal(0, 0.014, (days, count))
+    )
+    close = 15 * (1 + ret).cumprod(axis=0)
+    op = close * rng.uniform(0.99, 1.01, close.shape)
+    return pd.DataFrame(
+        dict(
+            date=dates.repeat(count),
+            code=np.tile([f"DEMO{i:03}" for i in range(count)], days),
+            industry=np.tile([f"行业{i+1}" for i in sector], days),
+            benchmark=np.repeat(1000 * np.cumprod(1 + market), count),
+            open=op.ravel(),
+            close=close.ravel(),
+            high=np.maximum(op, close).ravel() * 1.01,
+            low=np.minimum(op, close).ravel() * 0.99,
+            volume=rng.integers(8e6, 30e6, count * days),
+            eligible=1,
+            buyable=1,
+            sellable=1,
+        )
+    )
+
+
+def prepare(data):
+    d = data.copy()
+    d["date"] = pd.to_datetime(d.date, errors="raise")
+    d = d.sort_values(["date", "code"])
+    numeric = ["open", "high", "low", "close", "volume", "benchmark"]
+    flags = ["eligible", "buyable", "sellable"]
+    if (
+        d[["date", "code", "industry"]].isna().any().any()
+        or d.duplicated(["date", "code"]).any()
+        or not np.isfinite(d[numeric]).all().all()
+        or (d[[k for k in numeric if k != "volume"]] <= 0).any().any()
+        or (d.volume < 0).any()
+        or ((d.volume == 0) & (d.buyable.eq(1) | d.sellable.eq(1))).any()
+        or not d[flags].isin([0, 1]).all().all()
+        or d.groupby("date").benchmark.nunique().max() != 1
+    ):
+        raise ValueError("行情、行业、交易标志或基准数据异常")
+
+    def wide(key):
+        return d.pivot(index="date", columns="code", values=key)
+
+    close = wide("close")
+    if len(close) < 322 or close.shape[1] < 30:
+        raise ValueError("至少需要 322 个记录日、30 只股票")
+    bench = d.groupby("date").benchmark.first()
+    ret = close.pct_change(fill_method=None)
+    # Leave one out: a stock cannot explain itself via the sector index.
+    obs = d[["date", "code", "industry"]].copy()
+    obs["r"] = ret.to_numpy()[
+        close.index.get_indexer(d.date), close.columns.get_indexer(d.code)
+    ]
+    g = obs.groupby(["date", "industry"]).r
+    n = g.transform("count") - 1
+    obs["peer"] = (g.transform("sum") - obs.r) / n.where(n >= 2)
+    peer = obs.pivot(index="date", columns="code", values="peer")
+    # No current share capital or current market-cap buckets applied to the past.
+    fac = factors.build(d, None, bench)
+    names = CFG["v1"]["factors_frozen"]
+    ic = backtest.build_ic_matrix(fac, factors.forward_returns(close, [10])[10], names)
+    _, timing = backtest2.market_state(close, CFG)
+    return dict(
+        close=close,
+        market=bench.pct_change(fill_method=None),
+        ret=ret,
+        peer=peer,
+        volume=wide("volume"),
+        industry=wide("industry"),
+        ic=ic,
+        fac=fac,
+        timing=timing,
+        **{k: wide(k).eq(1) for k in flags},
+    )
+
+
+def alpha_signals(p, t):
+    """Fit excess returns on market and industry spread, with an intercept."""
+    window = slice(t - 119, t + 1)
+    m = p["market"].iloc[window].to_numpy()
+    r = p["ret"].iloc[window]
+    peers = p["peer"].iloc[window]
+    vol = p["volume"].iloc[window]
+    records = {}
+    for code in r:
+        y = r[code].to_numpy()
+        sector = peers[code].to_numpy() - m
+        if not np.isfinite(y + sector + m).all():
+            continue
+        x = np.column_stack([np.ones(len(m)), m - RF, sector])
+        coef, _, rank, _ = np.linalg.lstsq(x, y - RF, rcond=None)
+        if rank < 3:
+            continue
+        resid = y - RF - x @ coef
+        v = vol[code].to_numpy()
+        down = (y - m)[m < 0]
+        records[code] = [
+            resid[-20:].sum(),
+            resid[-60:].sum(),
+            coef[0] * 252,
+            (y - m - sector)[-60:].sum(),
+            down.mean() if len(down) else 0,
+            (resid[-60:] > 0).mean(),
+            np.mean(resid[-20:] * (v[-20:] / v.mean() - 1)),
+            -resid.std(),
+            coef[1],
+            coef[2],
+        ]
+    cols = [
+        "残差20",
+        "残差60",
+        "回归截距",
+        "行业相对",
+        "弱市表现",
+        "正残差比例",
+        "量价协同",
+        "低残差波动",
+    ]
+    if not records:
+        raise ValueError(f"{r.index[-1]} 缺少足够的行业或基准数据，无法估计 Alpha")
+    frame = pd.DataFrame.from_dict(
+        records, orient="index", columns=cols + ["beta", "sector"]
+    )
+    frame["Alpha"] = frame[cols].rank(pct=True).mean(axis=1)
+    return frame
+
+
+def scores(p, t):
+    frame = alpha_signals(p, t)
+    opts = CFG["composite"]
+    w = backtest.ic_weights(p["ic"], t, 250, opts["top_k_factors"], opts["max_weight"])
+    if w is None:
+        raise ValueError("有效 IC 因子不足，无法满足上限")
+    parts = {
+        k: factors.winsorize_zscore(p["fac"][k].iloc[[t]]).iloc[0] * v
+        for k, v in w.items()
+    }
+    frame["Beta"] = pd.DataFrame(parts).sum(axis=1, min_count=3).rank(pct=True)
+    frame["industry"] = p["industry"].iloc[t]
+    amount = (p["volume"].iloc[t - 19 : t + 1] * p["close"].iloc[t - 19 : t + 1]).mean()
+    ok = (
+        p["eligible"].iloc[t]
+        & (amount >= float(RISK["amt_floor"]))
+        & (p["ret"].iloc[t] < 0.095)
+    )
+    eligible = frame.loc[frame.index.intersection(ok[ok].index)]
+    if eligible.empty:
+        raise ValueError("无可用候选股票，请核对金额单位与 eligible")
+    return eligible
+
+
+def portfolio(frame, name, votes):
+    counts = V3["portfolios"][name]
+    budgets = V3["dynamic"][int(votes)] if name == "G" else [n / 20 for n in counts]
+    selected = {}
+    for side, n, budget in zip(["Alpha", "Beta"], reversed(counts), reversed(budgets)):
+        if not n or not budget:
+            continue
+        ranked = frame[side].dropna().drop(index=list(selected)).nlargest(n)
+        for code in ranked.index:
+            selected[code] = (side, budget / n)
+    plan = frame.loc[list(selected)].copy()
+    plan["side"] = [s for s, _ in selected.values()]
+    raw = pd.Series({k: v for k, (_, v) in selected.items()}, dtype=float)
+    plan["weight"] = (
+        capped_allocation(
+            raw,
+            plan.industry,
+            min(1.0, raw.sum()),
+            RISK["max_pos_weight"],
+            RISK["industry_cap"],
+        )
+        if selected
+        else 0.0
+    )
+    # Never transfer an unfilled sleeve's budget to another sleeve.
+    plan["weight"] = np.minimum(plan.weight, raw)
+    return plan

@@ -117,6 +117,8 @@ def freshness_check(syms=("sh000001",), max_age_min=None, now=None):
     # 休市判定（周末恒休市；工作日 15:00 后视为已收盘）
     def _in_session(t):
         return (t.weekday() < 5 and (t.hour * 100 + t.minute) < 1500)
+    if qd > n + dt.timedelta(seconds=60):
+        return False, "行情时间晚于本地时钟"
     if _in_session(n):
         age = (n - qd).total_seconds() / 60.0
         if age > max_age:

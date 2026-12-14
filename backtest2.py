@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 import factors as FA
+from risk_weights import factor_weights, capped_allocation
 from evaluate import ic_series as _ic_series
 
 EPS = 1e-12
@@ -59,9 +60,7 @@ def ic_weights(ic_df, t_idx, lookback=250, top_k=12, max_w=0.25, fwd_period=IC_F
     if len(m) < 2:
         return None
     s = m.sort_values(ascending=False).head(top_k)
-    w = s / s.sum()
-    w = w.clip(upper=max_w)
-    return w / w.sum()
+    return factor_weights(s, max_w)
 
 
 def neutralized_block(F, names, size_df, vol_df, ncfg, sl):
@@ -107,22 +106,10 @@ def market_state(close, cfg):
 def vol_parity_weights(picks, vol_row, max_pos_w=0.08):
     """波动率倒数加权 + 单票上限"""
     v = vol_row.reindex(picks).astype(float)
-    if v.isna().all() or (v <= 0).all():
-        w = pd.Series(1.0 / len(picks), index=picks)
-        return w
-    v = v.fillna(v.median()).clip(lower=v.quantile(0.05))
-    raw = 1.0 / v
-    raw = raw.clip(upper=raw.median() * 3.0)   # 挡住极端低波票
-    w = raw / raw.sum()
-    # 单票封顶后按比例回补，迭代两次足够收敛
-    for _ in range(3):
-        over = w > max_pos_w
-        if not over.any():
-            break
-        w[over] = max_pos_w
-        rest = ~over
-        w[rest] = w[rest] / w[rest].sum() * (1 - w[over].sum())
-    return w / w.sum()
+    v = v.where(v > 0)
+    raw = 1 / v.fillna(v.median()) if v.notna().any() else pd.Series(1., index=picks)
+    return capped_allocation(raw.clip(upper=raw.median()*3),
+                             dict.fromkeys(picks, "all"), 1, max_pos_w, 1)
 
 
 def run(F, close, ret, cfg, names=None, verbose=True, amount=None, score_df=None,
@@ -140,7 +127,7 @@ def run(F, close, ret, cfg, names=None, verbose=True, amount=None, score_df=None
     stop = scfg.get("stop_loss", 0.0)          # 0 = 关闭
     max_pos_w = scfg.get("max_pos_weight", 0.08)
     weighting = scfg.get("weighting", "vol_parity")   # equal | vol_parity
-    amt_floor = scfg.get("amt_floor", 5e7)
+    amt_floor = float(scfg.get("amt_floor", 5e7))
 
     if len(dates) <= PREHEAT + step + 5:
         raise RuntimeError(f"样本不足：{len(dates)}")

@@ -43,28 +43,16 @@ python v1_daily.py --init-account     # 初始化 100 万模拟账户（state/ac
 python v1_daily.py --dry-run          # 全流程演练：跑自检/取数/选股，不成交
 ```
 
-`--init-account` 幂等（reset=True 覆盖）；账户不存在时主流程也会自动按 100 万初始化。
+`--init-account` 只初始化新账户，已有账户不覆盖，完成即退出。
 **首次务必先 `--dry-run` 跑通一次**，确认日报、清单、日志三类产物齐全，再进入真实模拟节奏。
 
 ## 3. 每日运行（30 天节奏）
 
-单次执行、不常驻，一个交易日收盘后跑一次（约 2–3 分钟）：
+本地模拟需要中国市场时间。收盘后使用 `python v1_daily.py --dry-run` 更新数据并预演。确认信号属于最近一个已收盘交易日、数据标记新鲜、已通过启动检查后，才可在下一交易日盘中用 `python v1_daily.py --skip-fetch` 运行模拟。请勿在盘中刷新当天截面后配用前一交易日的日线。
 
-```bash
-cd quant_v1
-python v1_daily.py                    # 完整流程
-python v1_daily.py --skip-fetch       # 数据已是最新时跳过取数
-python v1_daily.py --status           # 只看账户/净值/核对/风控告警
-```
+调仓按日线文件中不同交易日期计数。首笔调仓后，信号日间隔未满 20 个交易日时保留持仓。行情中断或缺少交易日会影响计数。系统未接入独立交易所日历，需自行核对节假日及数据完整性。已有旧账户缺少 `rebalance_at` 时，首次运行前请核对上一调仓日。
 
-**建议调度**（Windows 计划任务，每个交易日 15:10 执行一次；示例，需用户自行创建/审核）：
-
-```
-schtasks /Create /TN "AlphaForgeV1_Daily" /TR "C:\...\python.exe C:\...\quant_v1\v1_daily.py" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 15:10
-```
-
-是否交易日由 `schedule.trading_today()` 用实时行情日期判断（不依赖硬编码节假日表）；
-休市日驱动会自动空转退出，不会产生订单。
+`python v1_daily.py --status` 查看账户状态。显式重置模拟账户时会将原账户和台账备份到 `state/backup/`。
 
 ## 4. 停止
 
@@ -94,7 +82,7 @@ schtasks /Create /TN "AlphaForgeV1_Daily" /TR "C:\...\python.exe C:\...\quant_v1
 | 自检 FAIL「config.yaml 与冻结副本不一致」 | 配置被改动 → 对照 `v1_config.yaml` 恢复或重新走冻结评审，**禁止带病启动** |
 | 自检 FAIL「行情延迟 >20 分钟 / 无返回 / 无法解析」 | 接口断流或限流 → 当天跳过（`--skip-fetch` 无意义，应直接不跑），查网络/Sina 限流 |
 | 自检 FAIL「疑似真实交易关键字」 | 代码被注入券商 SDK/Token → 立即停止，按 `_origin` 对照排查 |
-| 自检 FAIL「account.json 损坏/缺字段」 | 从 `state/` 下最近备份或 `--init-account` 重开（**旧账户不可恢复时记录为事故**） |
+| 自检 FAIL「account.json 损坏/缺字段」 | 从 `state/backup/` 下经核对的备份恢复（**旧账户不可恢复时记录为事故**） |
 | 选股失败 / picks.csv 为空 | 因子或数据异常 → `emergency_stop`，**禁止等权回退**，人工查 `output/` 日志 |
 | 核对 FAIL「现金+市值≠总资产」 | 账实不符 → 停止后续运行，保留现场，按 `audit/phase6_v1/rollback_plan.md` 处理 |
 | 风控告警（单日 ≤-3% / 回撤 ≤-15%） | 只告警不自动平仓；出现在日报 `alerts`，人工决定是否暂停 |

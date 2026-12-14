@@ -86,11 +86,12 @@ def constrained_weights(base_w, industry, max_stock=0.05, max_ind=0.20,
     # ---- 结构性可行性预检 ----
     capacity, _ = feasibility_capacity(ind, max_stock, max_ind)
     if capacity < 1.0 - tol:
+        w = capped_allocation(base_w, ind, 1, max_stock, max_ind)
         return w, "INFEASIBLE", _info(
             w, 0, "INFEASIBLE",
             f"结构性不可行：可容纳最大总权重 {capacity:.4f} < 1.0"
             f"（行业数或每行业股票数不足，无法在约束下凑满 100%）",
-            cash=1.0 - capacity)
+            cash=1.0 - float(w.sum()))
 
     for it in range(1, max_iter + 1):
         # 1) 单票封顶
@@ -125,6 +126,7 @@ def constrained_weights(base_w, industry, max_stock=0.05, max_ind=0.20,
         if verbose:
             print(f"    iter {it}: deficit={deficit:.6f} free={int(free.sum())}")
 
+    w = capped_allocation(base_w, ind, 1, max_stock, max_ind)
     return w, "NOT_CONVERGED", _info(
         w, max_iter, "NOT_CONVERGED",
         f"达到最大迭代次数 {max_iter} 仍未收敛", cash=1.0 - float(w.sum()))
@@ -170,3 +172,30 @@ def expand_candidates(picks, score, industry, max_ind=0.20, max_stock=0.05,
         if swapped:
             break
     return new_picks[:top_n], swapped
+
+
+def capped_allocation(raw, groups, target, stock_cap, group_cap):
+    """Allocate proportionally within absolute limits. Unallocatable cash stays idle."""
+    raw = pd.Series(raw, dtype=float)
+    if (not raw.index.is_unique or not np.isfinite(raw).all() or (raw < 0).any()
+            or not 0 <= target <= 1 or not 0 < stock_cap <= 1 or not 0 < group_cap <= 1):
+        raise ValueError("无效权重或上限")
+    group = pd.Series(groups).reindex(raw.index).fillna(NO_INDUSTRY)
+    w = raw * 0
+    for _ in range(len(raw) + 1):
+        remaining = target - w.sum()
+        room = group_cap - w.groupby(group).transform("sum")
+        active = raw.where((stock_cap - w > EPS_TOL) & (room > EPS_TOL), 0)
+        if remaining <= EPS_TOL or active.sum() <= 0:
+            break
+        delta = active / active.sum() * remaining
+        delta = delta.clip(upper=stock_cap - w)
+        need = delta.groupby(group).transform("sum")
+        w += delta * (room / need.replace(0, np.nan)).clip(0, 1).fillna(0)
+    return w
+
+
+def factor_weights(scores, cap):
+    if len(scores) * cap < 1 - EPS_TOL:
+        return None
+    return capped_allocation(scores, dict.fromkeys(scores.index, "all"), 1, cap, 1)

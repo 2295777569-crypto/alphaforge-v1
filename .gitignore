@@ -23,3 +23,8 @@ Thumbs.db
 .env
 *.key
 config.local.json
+
+.venv/
+
+data/*.csv
+data/*.phase6_bak

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AlphaForge V2 · 组合复盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152843;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#102541;color:white}main,nav{width:min(1150px,93%);margin:auto}
+nav,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+nav{padding:17px 0}strong{font-size:21px;letter-spacing:-.6px}strong i{color:#64dec5;margin-right:10px}
+nav small{color:#93b2cc}h1{font-size:26px;margin:0 0 6px}main{padding:26px 0}h2{font-size:17px;margin:0}
+button{cursor:pointer;font:inherit;font-size:13px;background:white;color:#25415b;border:1px solid #d8e1eb;padding:8px 14px;border-radius:7px}
+button:disabled{opacity:.55;cursor:default}button:hover,button[aria-pressed=true]{background:#e2edff;color:#174eba;border-color:#bbd0fb}
+#open{background:#215acc;color:white;border-color:#215acc}small,p,summary{color:#586f86;font-size:13px}
+section{background:white;border:1px solid #dfe6ee;border-radius:13px;padding:20px;margin-top:16px}
+#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+#cards section{display:grid;gap:6px}b{font-size:27px;letter-spacing:-.7px}#chart{height:375px;overflow:hidden;min-width:0}
+#status{color:#955b10;background:#fff1cf;border-radius:5px;padding:2px 7px;margin-right:8px}
+#err{color:#a3293a}summary{cursor:pointer}table{width:100%;text-align:right;border-collapse:collapse;font-size:13px}
+td,th{padding:11px 4px;border-bottom:1px solid #edf1f6;white-space:nowrap}th{color:#587087;font-weight:500}
+td:first-child,th:first-child{text-align:left}details{margin:16px 0;line-height:1.9}
+@media(max-width:720px){#cards{grid-template-columns:1fr 1fr;gap:7px}section{padding:11px}b{font-size:20px}button{padding:7px}#cards section{margin-top:9px}nav small{display:none}.actions{gap:5px}#chart{height:345px}main{padding-top:16px}}
+</style>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V2.0</small></strong><span>组合复盘　 ·　 <small>本地分析　/　</small>模拟账户</span></nav></header>
+<main>
+<div class="row"><div><h1>收益与风险</h1><small><span id="status"></span><span id="dates"></span></small></div>
+<div class="actions"><button id="demo">恢复示例</button><button id="bench">导入基准</button><button id="open">导入净值 CSV</button></div></div>
+<input type="file" hidden accept=".csv" id="file"><div role="alert" id="err"></div>
+<div id="cards"></div>
+<section><div class="row"><h2>区间表现</h2><div class="actions" id="ranges"><button value="20">近 20 日</button><button value="60">近 60 日</button><button value="0">全部</button></div></div>
+<div id="chart" role="img" aria-label="区间累计收益与回撤曲线"></div>
+<small id="note"></small></section>
+<section><div class="row"><h2>最近 5 条日末快照</h2><button id="export">导出区间明细 ↓</button></div>
+<div style="overflow:auto"><table><thead><tr><th>日期</th><th>总资产（元）</th><th>区间收益</th><th>回撤</th><th>仓位</th><th>持仓数</th></tr></thead><tbody></tbody></table></div></section>
+<details><summary>文件格式与计算口径</summary>
+仅在本机解析 UTF-8 CSV。先导入 V1 的 state/nav.csv，再按需导入含「日期,收盘价」的基准文件（日期 YYYY-MM-DD）。新净值会清空旧基准。<br>
+同日取时间最晚的快照，区间按有记录的日期计数。收益以区间首条总资产为起点，假定期间无出入金。回撤相对区间内历史峰值计算。超额为组合与基准收益率之差。仅供研究。</details>
+</main>
+<script src="assets/echarts.min.js"></script><script src="assets/performance.js"></script><script src="assets/review.js"></script>
+</html>
