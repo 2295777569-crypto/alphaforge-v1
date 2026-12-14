@@ -169,10 +169,16 @@ def t_f5_halt():
     # quotes.fetch，生产端停牌时把 price=0 转成 prev（见 _quote 桩），
     # 故估值按昨收计、成交被拒——估值≠成交。
     with _Patch(quotes, fetch=lambda syms, **kw: dict(q)):
-        snap = sim.snapshot(st2)
+        with _Patch(sim, last_close_map=None):  # 有报价时不应调用日线接口
+            snap = sim.snapshot(st2)
     check("F5.3 snapshot 估值走昨收（估值≠成交）",
           abs(snap["mv"] - 2000.0) < 0.01, f"mv={snap['mv']}")
     check("F5.4 quotes 标记 halted=True", q["sh600000"]["halted"] is True)
+    with _Patch(quotes, fetch=lambda syms, **kw: {}):
+        with _Patch(sim, last_close_map=lambda: {"sh600000": 11.0}):
+            fallback = sim.snapshot(st2)
+    check("F5.5 报价缺失时优先使用本地收盘价而非成本价",
+          abs(fallback["mv"] - 2200.0) < 0.01, f"mv={fallback['mv']}")
 
 
 # ------------------------------------------------------------------ F6 时间戳

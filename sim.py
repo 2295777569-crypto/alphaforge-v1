@@ -329,7 +329,8 @@ def snapshot(st):
     """实时估值 → 账户全景"""
     syms = list(st["positions"])
     q = quotes.fetch(syms) if syms else {}
-    lc = last_close_map() if syms else {}
+    # 仅在报价缺失时读取日线缓存，避免首次估值依赖全市场数据。
+    lc = last_close_map() if any(not q.get(s, {}).get("price") for s in syms) else {}
     rows, mv, cost_sum = [], 0.0, 0.0
     today = dt.date.today().isoformat()
 
