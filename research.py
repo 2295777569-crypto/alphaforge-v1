@@ -1,6 +1,7 @@
 """Rolling V3 comparisons. Never reads or writes the simulation account."""
 
 import argparse
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -8,6 +9,18 @@ import numpy as np
 import pandas as pd
 
 from costs import fee_of
+from diagnostics import (
+    adaptive_frame,
+    adaptive_weights,
+    annual_windows,
+    factor_report,
+    matured_ic,
+    rebalance_review,
+    risk_profile,
+    rotation,
+    selection_reasons,
+)
+from briefing import daily_report
 from validation import cache_history, periods
 from dual import CFG, ROOT, V3, STEP, RF, RISK, demo, prepare, portfolio, scores
 
@@ -108,10 +121,38 @@ def stress(p, plans, start, cash0, extra_bps):
     )
 
 
-def run(p, baseline=None):
+def read_holdings(path, cash, prices):
+    data = pd.read_csv(path, dtype={"code": str})
+    if not {"code", "shares"}.issubset(data):
+        raise ValueError("持仓文件需要 code 和 shares 两列")
+    if not np.isfinite(cash) or cash < 0:
+        raise ValueError("现金必须为非负数")
+    codes = data.code.str.strip()
+    shares = pd.to_numeric(data.shares, errors="raise")
+    if (
+        codes.isna().any()
+        or codes.duplicated().any()
+        or not np.isfinite(shares).all()
+        or (shares <= 0).any()
+        or (shares % 1 != 0).any()
+        or data.empty
+    ):
+        raise ValueError("持仓代码不可缺失或重复，股数必须为正整数")
+    if (shares > 2**53 - 1).any():
+        raise ValueError("持仓股数超出有效范围")
+    if prices.reindex(codes).isna().any():
+        raise ValueError("持仓代码与行情不匹配或缺少最新收盘价")
+    return dict(zip(codes, shares.astype(int))), cash
+
+
+def run(p, baseline=None, *, target=0.20, holdings=None):
     dates = p["close"].index
     start = 300  # 预热后首次在索引 300 的收盘时生成目标。
     signals = {t: scores(p, t) for t in range(start, len(dates) - 1, STEP)}
+    ic = matured_ic(p["close"], signals)
+    weights = {t: adaptive_weights(ic, t) for t in signals}
+    first_active = next((t for t, v in weights.items() if v.nunique() > 1), None)
+    snapshots = []
     paths = {}
     reports = {}
     bench = (
@@ -129,7 +170,11 @@ def run(p, baseline=None):
     stress_cases = {}
     for name in V3["portfolios"]:
         plans = {
-            t: portfolio(frame, name, p["timing"].votes.iloc[t])
+            t: portfolio(
+                adaptive_frame(frame, weights[t]) if name == "H" else frame,
+                name,
+                p["timing"].votes.iloc[t],
+            )
             for t, frame in signals.items()
         }
         held, cash, fees, turn = {}, cash0, 0.0, 0.0
@@ -152,8 +197,11 @@ def run(p, baseline=None):
                     attribution[:3] += prior * np.array([systematic, sector, specific])
             if i - 1 in signals:
                 plan = plans[i - 1]
+                if name == "E":
+                    old, previous_cash = held.copy(), cash
                 cash, cost, change = execute(p, i, plan, held, cash)
                 if name == "E":
+                    snapshots.append((i, old, previous_cash, held.copy(), cash, cost))
                     loadings.update({s: (r.beta, r.sector) for s, r in plan.iterrows()})
                     attribution[3] -= cost / cash0
                 fees += cost
@@ -186,7 +234,7 @@ def run(p, baseline=None):
             regime=by_regime,
             alerts=alerts,
         )
-        if name in ("B", "E"):
+        if name in ("B", "E", "H"):
             stress_cases[name] = [
                 dict(
                     bps=0,
@@ -200,12 +248,36 @@ def run(p, baseline=None):
             )
         if name == "E":
             last_held = held.copy()
+            last_cash = cash
             pnl = attribution.tolist()
             if not np.isclose(sum(pnl), nav[-1] - 1):
                 raise ValueError("收益归因与净值不平")
     paths["基准"] = bench
-    frame = scores(p, len(dates) - 1)
+    comparison = None
+    if first_active is not None:
+        # Start at the signal close, just before the first adaptive execution.
+        anchor = dates[first_active]
+
+        def since(path):
+            return path.loc[anchor:] / path.loc[anchor]
+
+        comparison = {
+            "start": str(anchor.date()),
+            "days": len(dates) - 1 - first_active,
+        }
+        for key in ("E", "H"):
+            sub = since(paths[key])
+            comparison[key] = dict(
+                **stats(sub, since(bench)), total=float(sub.iloc[-1] - 1)
+            )
+    parts = {}
+    frame = scores(p, len(dates) - 1, contributions=parts)
     latest = portfolio(frame, "E", p["timing"].votes.iloc[-1])
+    adaptive = portfolio(
+        adaptive_frame(frame, adaptive_weights(ic, len(dates) - 1)),
+        "H",
+        p["timing"].votes.iloc[-1],
+    )
     codes = list(latest.index)
     corr = p["ret"].iloc[-60:][codes].corr().fillna(0)
     risk = p["ret"].iloc[-60:][codes].cov().fillna(0) @ latest.weight
@@ -214,7 +286,14 @@ def run(p, baseline=None):
         contribution / contribution.sum() if contribution.sum() > 0 else 0.0
     )
     prices = p["close"].iloc[-1]
-    equity = paths["E"].iloc[-1] * cash0
+    if holdings is not None:
+        last_held, last_cash = holdings
+    values = pd.Series(last_held, dtype=float).mul(prices.reindex(last_held))
+    equity = values.sum() + last_cash
+    before = risk_profile(p, values / equity)
+    after = risk_profile(p, latest.weight)
+    rotation_table = rotation(p)
+    why = selection_reasons(latest, parts)
     orders = []
     for s in sorted(set(last_held) | set(codes)):
         shares = int(
@@ -229,6 +308,19 @@ def run(p, baseline=None):
                 ]
             )
     return dict(
+        target=target,
+        annual={name: annual_windows(nav, target) for name, nav in paths.items()},
+        comparison=comparison,
+        adaptivePicks=list(adaptive.index),
+        explanations=why,
+        factors=factor_report(ic, len(dates) - 1, dates),
+        rotation=json.loads(
+            rotation_table.reset_index(names="industry").to_json(orient="records")
+        ),
+        reviews=rebalance_review(p["close"], snapshots),
+        before=before,
+        after=after,
+        external=holdings is not None,
         dates=bench.index.strftime("%Y-%m-%d").tolist(),
         stats=reports,
         periods=periods(paths),
@@ -251,14 +343,45 @@ def main():
         "--cache", action="store_true", help="仅加载本机可信的 data/ 缓存"
     )
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument(
+        "--holdings", type=Path, help="独立只读持仓 CSV，包含 code 和 shares"
+    )
+    parser.add_argument("--cash", type=float, help="与持仓文件对应的现金余额（元）")
+    parser.add_argument(
+        "--target", type=float, default=20, help="年化比较线，单位为百分数，默认 20"
+    )
+    parser.add_argument(
+        "--as-of",
+        type=dt.date.fromisoformat,
+        help="仅分析截至指定行情日的数据 YYYY-MM-DD",
+    )
+    parser.add_argument(
+        "--refresh-demo",
+        action="store_true",
+        help="仅供开发者使用，更新仓库内的合成示例",
+    )
     args = parser.parse_args()
+    if args.refresh_demo and (not args.demo or args.as_of or args.target != 20):
+        parser.error("只有标准 --demo 可以更新内置示例")
+    if not 0 < args.target <= 100:
+        parser.error("年化目标应在 0 至 100 之间")
+    if (args.holdings is None) != (args.cash is None) or (args.demo and args.holdings):
+        parser.error("导入持仓需配合 --cash 和非示例行情")
     if args.demo and args.baseline:
         parser.error("示例与真实基准不可混用")
     excluded = 0
     if args.cache:
-        data, excluded = cache_history(ROOT / "data")
+        data, excluded = cache_history(ROOT / "data", as_of=args.as_of)
     else:
-        data = demo() if args.demo else pd.read_csv(args.csv, dtype={"code": str})
+        data = (
+            demo(days=1061) if args.demo else pd.read_csv(args.csv, dtype={"code": str})
+        )
+    if args.as_of:
+        cutoff = pd.Timestamp(args.as_of)
+        dates = pd.to_datetime(data.date)
+        if not dates.eq(cutoff).any():
+            parser.error("指定日期没有行情，请选择实际记录日")
+        data = data.loc[dates <= cutoff]
     base = (
         pd.read_csv(args.baseline, index_col=0, parse_dates=True)["strategy"]
         if args.baseline
@@ -269,7 +392,12 @@ def main():
     ):
         parser.error("原版净值日期无效或重复")
     prepared = prepare(data)
-    result = run(prepared, base)
+    holdings = (
+        read_holdings(args.holdings, args.cash, prepared["close"].iloc[-1])
+        if args.holdings
+        else None
+    )
+    result = run(prepared, base, target=args.target / 100, holdings=holdings)
     result["source"] = dict(
         cache=args.cache,
         excluded=excluded,
@@ -283,16 +411,37 @@ def main():
         / "output"
         / ("v3-demo" if args.demo else "v3-cache" if args.cache else "v3")
     )
-    out.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    if holdings is not None:
+        out = out / "holdings"
+    if args.as_of:
+        out = out / "archive" / args.as_of.isoformat()
+    (out / "daily").mkdir(parents=True, exist_ok=True)
+    result["briefing"] = daily_report(result)
+    raw = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     pd.DataFrame(result["paths"], index=result["dates"]).to_csv(
         out / "nav.csv", index_label="date", encoding="utf-8-sig"
     )
+    daily_path = out / "daily" / (result["dates"][-1] + ".md")
+    daily_path.write_text(result["briefing"], encoding="utf8")
+    print(daily_path)
     (out / "results.json").write_text(raw, encoding="utf8")
     template = (ROOT / "v3_dashboard.html").read_text(encoding="utf8")
-    html = template.replace("/*DATA*/null", raw.replace("<", "\\u003c"))
-    html = html.replace(
-        "/*ECHARTS*/", (ROOT / "assets/echarts.min.js").read_text(encoding="utf8")
+    script = "window.alphaForgeResearch=" + raw.replace("<", "\\u003c") + ";"
+    if args.refresh_demo:
+        (ROOT / "assets/research-demo.js").write_text(
+            "// Generated synthetic data: python research.py --demo --refresh-demo\n"
+            + script
+            + "\n",
+            encoding="utf8",
+        )
+    html = template.replace(
+        '<script src="assets/echarts.min.js"></script>',
+        "<script>"
+        + (ROOT / "assets/echarts.min.js").read_text(encoding="utf8")
+        + "</script>",
+    ).replace(
+        '<script src="assets/research-demo.js"></script>',
+        "<script>" + script + "</script>",
     )
     (out / "index.html").write_text(html, encoding="utf8")
     print(out / "index.html")

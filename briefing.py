@@ -1,0 +1,122 @@
+"""Create the dated research note from the very same numbers as the dashboard."""
+
+import html
+import re
+
+
+def plain(value):
+    text = " ".join(str(value).split())
+    return re.sub(r"([\\|*_`\[\]])", r"\\\1", html.escape(text))
+
+
+def pct(v):
+    return "—" if v is None else f"{v:.2%}"
+
+
+def daily_report(result):
+    d = result
+    label = (
+        "合成示例 · 非实际业绩"
+        if d["demo"]
+        else (
+            "本地缓存 · 当前行业回填，存在幸存者偏差"
+            if d["source"]["cache"]
+            else "本地 CSV · 历史研究"
+        )
+    )
+    source = "导入持仓" if d["external"] else "E 组回测期末持仓"
+    target = d["target"]
+    lines = [
+        f"# AlphaForge 研究日报 · {d['dates'][-1]}",
+        "",
+        f"{label}。数据截至收盘，所有收益均为历史测算。",
+        "",
+        f"## 年化目标 {target*100:g}%",
+        "",
+        "| 组合 | 全期年化 | 最大回撤 | 最近 252 日 | 滚动达标比例 |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for k, name in (("B", "核心"), ("E", "12+8"), ("H", "动态因子")):
+        stat = d["stats"][k]
+        annual = d["annual"][k]
+        lines.append(
+            f"| {k} {name} | {pct(stat['annual'])} | {pct(stat['drawdown'])} | {pct(annual['latest'])} | {pct(annual['hit'])} |"
+        )
+    lines.extend(
+        [
+            "",
+            "年化按 252 个收益日计算。滚动窗口重叠，未满 252 日不判定达标。目标不参与选股。",
+        ]
+    )
+    c = d["comparison"]
+    if c:
+        gap = c["H"]["total"] - c["E"]["total"]
+        lines.extend(
+            [
+                "",
+                f"自 {c['start']} 首次产生不同因子权重，共 {c['days']} 个收益日。H 相对 E 的累计收益差为 {gap*100:+.2f} 个百分点。",
+            ]
+        )
+    else:
+        lines.extend(["", "H 尚未产生不同因子权重，暂无独立比较区间。"])
+    lines.extend(
+        [
+            "",
+            "## 持仓与调仓",
+            "",
+            f"对照来源为{source}。目标为当天 E 组信号，未实际执行。",
+            "",
+        ]
+    )
+    for title, key in ((source, "before"), ("目标组合", "after")):
+        v = d[key]
+        score = "样本不足" if v["health"] is None else f"{v['health']} / 100"
+        breached = "、".join(k for k, passed in v["checks"].items() if passed is False)
+        lines.append(
+            f"- {title}共 {v['count']} 只，检查得分 {score}，最大行业占比 {pct(v['sector'])}，近 60 日固定权重年化波动 {pct(v['vol'])}。"
+            + (f"需关注{breached}。" if breached else "")
+        )
+        if v["rows"] and v["rows"][0]["risk"] is not None:
+            top = v["rows"][0]
+            lines.append(
+                f"  方差贡献最高的是 {plain(top['code'])}，贡献 {pct(top['risk'])}。"
+            )
+    orders = d["orders"]
+    lines.extend(
+        [
+            "",
+            f"按收盘价估算，拟增持 {sum(q>0 for _,q,_ in orders)} 只，减持 {sum(q<0 for _,q,_ in orders)} 只，费用合计 {sum(f for _,_,f in orders):,.2f} 元。未计次日限价和现金约束。",
+            "",
+            "## 行业与因子",
+            "",
+        ]
+    )
+    for v in d["rotation"][:3]:
+        lines.append(
+            f"- {plain(v['industry'])} 近 20 日 {pct(v['recent'])}，相对基准 {100*v['excess']:+.2f} 个百分点。"
+        )
+    if not d["rotation"]:
+        lines.append("行业样本覆盖不足。")
+    composite = d["factors"][-1]
+    lines.extend(
+        [
+            "",
+            f"Alpha 综合评分共有 {composite['n']} 个有效观察期。"
+            + (
+                f"平均 Rank IC 为 {composite['mean']:.3f}，正值比例 {pct(composite['positive'])}。"
+                if composite["n"]
+                else "没有足够的已完成样本。"
+            ),
+            "",
+            "## E 组入选依据",
+            "",
+            "| 代码 | 分组 | 行业 | 目标 | 组内评分 | 主要依据 |",
+            "|---|---|---|---:|---:|---|",
+        ]
+    )
+    for row, reason in zip(d["picks"], d["explanations"]):
+        side = "Alpha" if row["side"] == "Alpha" else "核心"
+        lines.append(
+            f"| {plain(row['code'])} | {side} | {plain(row['industry'])} | {pct(row['weight'])} | {reason['score']*100:.1f} | {plain(reason['reason'])} |"
+        )
+    return "\n".join(lines) + "\n"

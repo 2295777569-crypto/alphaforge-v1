@@ -21,5 +21,6 @@ jobs:
       - run: python tests/test_sim_pnl_v1.py
       - run: python tests/test_v3.py
       - run: python tests/test_validation.py
+      - run: python tests/test_research32.py
       - run: python research.py --demo
       - run: node --test tests/performance.test.js

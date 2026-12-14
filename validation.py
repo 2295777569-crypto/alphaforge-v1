@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 
-def cache_history(folder, days=541):
+def cache_history(folder, days=1061, as_of=None):
     """Use only explicitly requested, locally generated pickle files."""
     files = ["daily.pkl", "index.pkl", "stock_info.pkl"]
     missing = [name for name in files if not (folder / name).is_file()]
@@ -26,7 +26,10 @@ def cache_history(folder, days=541):
         raise ValueError("股票主表存在重复代码")
     d = pd.read_pickle(folder / "daily.pkl")
     d["date"] = pd.to_datetime(d.date)
-    dates = pd.DatetimeIndex(d.date.unique()).sort_values()[-days:]
+    dates = pd.DatetimeIndex(d.date.unique()).sort_values()
+    if as_of:
+        dates = dates[dates <= pd.Timestamp(as_of)]
+    dates = dates[-days:]
     if len(dates) < 322 or not dates.isin(bench.index).all():
         raise ValueError("至少需要 322 个行情日，且中证 500 基准必须完整覆盖")
     d = d.loc[
