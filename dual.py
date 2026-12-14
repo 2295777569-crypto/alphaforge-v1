@@ -149,6 +149,18 @@ def prepare(data):
     )
 
 
+ALPHA_FEATURES = [
+    "残差20",
+    "残差60",
+    "回归截距",
+    "行业相对",
+    "弱市表现",
+    "正残差比例",
+    "量价协同",
+    "低残差波动",
+]
+
+
 def alpha_signals(p, t):
     """Fit excess returns on market and industry spread, with an intercept."""
     window = slice(t - 119, t + 1)
@@ -181,26 +193,19 @@ def alpha_signals(p, t):
             coef[1],
             coef[2],
         ]
-    cols = [
-        "残差20",
-        "残差60",
-        "回归截距",
-        "行业相对",
-        "弱市表现",
-        "正残差比例",
-        "量价协同",
-        "低残差波动",
-    ]
     if not records:
         raise ValueError(f"{r.index[-1]} 缺少足够的行业或基准数据，无法估计 Alpha")
     frame = pd.DataFrame.from_dict(
-        records, orient="index", columns=cols + ["beta", "sector"]
+        records, orient="index", columns=ALPHA_FEATURES + ["beta", "sector"]
     )
-    frame["Alpha"] = frame[cols].rank(pct=True).mean(axis=1)
+    ranks = frame[ALPHA_FEATURES].rank(pct=True)
+    frame["Alpha"] = ranks.mean(axis=1)
+    # Preserve the exact pre-filter percentiles for diagnostics and adaptive scoring.
+    frame[ranks.add_prefix("rank_").columns] = ranks.to_numpy()
     return frame
 
 
-def scores(p, t):
+def scores(p, t, *, contributions=None):
     frame = alpha_signals(p, t)
     opts = CFG["composite"]
     w = backtest.ic_weights(p["ic"], t, 250, opts["top_k_factors"], opts["max_weight"])
@@ -210,7 +215,10 @@ def scores(p, t):
         k: factors.winsorize_zscore(p["fac"][k].iloc[[t]]).iloc[0] * v
         for k, v in w.items()
     }
-    frame["Beta"] = pd.DataFrame(parts).sum(axis=1, min_count=3).rank(pct=True)
+    parts = pd.DataFrame(parts)
+    if contributions is not None:
+        contributions.update(parts.to_dict(orient="index"))
+    frame["Beta"] = parts.sum(axis=1, min_count=3).rank(pct=True)
     frame["industry"] = p["industry"].iloc[t]
     amount = (p["volume"].iloc[t - 19 : t + 1] * p["close"].iloc[t - 19 : t + 1]).mean()
     ok = (

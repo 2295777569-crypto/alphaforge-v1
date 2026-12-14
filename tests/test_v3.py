@@ -162,7 +162,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_paths_and_costs(self):
         result = research.run(self.p, pd.Series(1.0, index=self.p["close"].index))
-        self.assertEqual(set(result["stats"]), set("ABCDEFG"))
+        self.assertEqual(set(result["stats"]), set("ABCDEFGH"))
         self.assertAlmostEqual(
             sum(result["attribution"]), result["paths"]["E"][-1] - 1, places=6
         )
