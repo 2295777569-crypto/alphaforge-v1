@@ -91,7 +91,7 @@ def _maxdd(close, n):
     return (close / (roll_max + EPS) - 1).abs()
 
 
-def build(daily, uni, bench_close=None):
+def build(daily, uni, bench_close=None, members=None):
     """返回 dict[factor] -> DataFrame(date x code)，全部 float32"""
     w = _wide(daily)
     close, high, low, vol, amt = w["close"], w["high"], w["low"], w["volume"], w["amount"]
@@ -182,7 +182,7 @@ def build(daily, uni, bench_close=None):
     F["vol_term"] = -(ret.rolling(20, min_periods=10).std() /
                       (ret.rolling(60, min_periods=30).std() + EPS))
     # 特质波动：剔除市场共同波动后的残差波动（低特质波动溢价）
-    mkt = ret.mean(axis=1)
+    mkt = (ret if members is None else ret.where(members)).mean(axis=1)
     F["idio_vol"] = -(ret.sub(mkt, axis=0)).rolling(60, min_periods=30).std() * ANN
     # 动量加速度：本月动量 减 上月动量
     F["mom_acc"] = (close / close.shift(20) - 1) - (close.shift(20) / close.shift(40) - 1)

@@ -66,6 +66,10 @@ def prepare(data):
         "buyable",
         "sellable",
     }
+    if "in_pool" in data:
+        required.add("in_pool")
+    if "settled" in data:
+        required.add("settled")
     missing = required.difference(data.columns)
     if missing:
         raise ValueError("行情缺列 " + "、".join(sorted(missing)))
@@ -87,6 +91,23 @@ def prepare(data):
     d = d.sort_values(["date", "code"])
     numeric = ["open", "high", "low", "close", "volume", "benchmark"]
     flags = ["eligible", "buyable", "sellable"]
+    if "in_pool" in d:
+        if not d.in_pool.isin([0, 1]).all():
+            raise ValueError("历史成分标志只能为 0 或 1")
+        # A removed stock must remain priced and sellable, never newly bought.
+        for key in ("eligible", "buyable"):
+            d[key] = d[key].where(d.in_pool.eq(1), 0 if d[key].dtype != bool else False)
+    settlements = {}
+    if "settled" in d:
+        events = d.loc[d.settled.eq(1)]
+        terminal = d.groupby("code").settled.cummax().eq(1)
+        if (
+            not d.settled.isin([0, 1]).all()
+            or events.code.duplicated().any()
+            or d.loc[terminal, ["volume", *flags]].ne(0).any().any()
+        ):
+            raise ValueError("终止结算后不可继续交易或重复结算")
+        settlements = events.groupby("date").code.agg(list).to_dict()
     if (
         d[["date", "code", "industry"]].isna().any().any()
         or d.duplicated(["date", "code"]).any()
@@ -112,29 +133,39 @@ def prepare(data):
     obs["r"] = ret.to_numpy()[
         close.index.get_indexer(d.date), close.columns.get_indexer(d.code)
     ]
+    members = wide("in_pool").eq(1) if "in_pool" in d else None
+    if members is not None:
+        # Non-members may build their own trailing returns, never the peer index.
+        obs.loc[d.in_pool.eq(0), "r"] = np.nan
     g = obs.groupby(["date", "industry"]).r
-    n = g.transform("count") - 1
-    obs["peer"] = (g.transform("sum") - obs.r) / n.where(n >= 2)
+    if members is None:
+        n = g.transform("count") - 1
+        obs["peer"] = (g.transform("sum") - obs.r) / n.where(n >= 2)
+    else:
+        n = g.transform("count") - obs.r.notna().astype(int)
+        obs["peer"] = (g.transform("sum") - obs.r.fillna(0)) / n.where(n >= 2)
     peer = obs.pivot(index="date", columns="code", values="peer")
     # No current share capital or current market-cap buckets applied to the past.
     del obs, g, n
-    fac = factors.build(d, None, bench)
+    fac = factors.build(d, None, bench, members=members)
+    if members is not None:
+        fac = {key: value.where(members) for key, value in fac.items()}
     names = CFG["v1"]["factors_frozen"]
+
     # All 36 factors use the same forward return matrix. Rank it once.
-    forward_rank = evaluate.rank_rows(
-        factors.forward_returns(close, [10])[10].to_numpy()
-    )
+    def ranks(values):
+        if members is not None:
+            # Average ties so adding an all-masked future symbol cannot reorder ties.
+            return values.where(members).rank(axis=1).to_numpy()
+        return evaluate.rank_rows(values.to_numpy())
+
+    forward_rank = ranks(factors.forward_returns(close, [10])[10])
     ic = pd.DataFrame(
-        {
-            name: evaluate.rowcorr(
-                evaluate.rank_rows(fac[name].to_numpy()), forward_rank
-            )
-            for name in names
-        },
+        {name: evaluate.rowcorr(ranks(fac[name]), forward_rank) for name in names},
         index=close.index,
     )
     del forward_rank
-    _, timing = backtest2.market_state(close, CFG)
+    _, timing = backtest2.market_state(close, CFG, members=members)
     return dict(
         close=close,
         market=bench.pct_change(fill_method=None),
@@ -145,6 +176,8 @@ def prepare(data):
         ic=ic,
         fac=fac,
         timing=timing,
+        members=members,
+        settlements=settlements,
         **{k: wide(k).eq(1) for k in flags},
     )
 
@@ -169,6 +202,8 @@ def alpha_signals(p, t):
     peers = p["peer"].iloc[window]
     vol = p["volume"].iloc[window]
     records = {}
+    if p.get("members") is not None:
+        r = r.loc[:, p["members"].iloc[t]]
     for code in r:
         y = r[code].to_numpy()
         sector = peers[code].to_numpy() - m

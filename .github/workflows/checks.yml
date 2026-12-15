@@ -24,6 +24,7 @@ jobs:
       - run: python tests/test_research32.py
       - run: python tests/test_market.py
       - run: python tests/test_trend.py
+      - run: python tests/test_history.py
       - run: python research.py --demo
       - run: node --test tests/performance.test.js
   windows:

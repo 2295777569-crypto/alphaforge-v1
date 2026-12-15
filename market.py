@@ -1,4 +1,4 @@
-"""V3.4 daily update and research. Never load V1 pickle files or account state."""
+"""V3.5 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -8,6 +8,7 @@ import re
 import sys
 import subprocess
 import webbrowser
+from pathlib import Path
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 import market_sources as sources
+import history
 from market_sources import INDEX, PRICES, FIELDS, PROVIDERS
 from research import ROOT, prepare, run, write_report
 
@@ -25,6 +27,7 @@ SCOPE = {
     "all": "当前全 A 清单",
     "hs300": "沪深 300 当前成分股",
     "etf2023": "510300 ETF 2023 年中报固定名单",
+    "history": "510300 ETF 披露滚动名单",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -124,7 +127,7 @@ def validate(d, code, *, partial=False):
         raise ValueError(f"{large.idxmax().date()} 异常跳价，请核对复权与交易规则")
 
 
-def refresh(folder, code, end, fetch, force=False):
+def refresh(folder, code, end, fetch, force=False, historical=False):
     """Keep adjusted series coherent across dividends. Replace only verified files."""
     path = folder / (code + ".csv")
     old = None
@@ -187,7 +190,7 @@ def refresh(folder, code, end, fetch, force=False):
             or current.index.to_series().diff().max().days > 13
         ):
             raise ValueError("中证 500 基准异常、过期或历史不足")
-    elif last != end:
+    elif last != end and not (historical and last < end):
         raise ValueError(f"末日缺价，最后记录 {last}")
     if code == INDEX and old is not None:
         shared = old.index[old.index >= current.index[0]]
@@ -201,17 +204,17 @@ def refresh(folder, code, end, fetch, force=False):
     return current, mode
 
 
-def align(d, bench, code, sector):
+def align(d, bench, code, sector, historical=False):
     if not sector:
         raise ValueError("无唯一行业标签")
     d = d.loc[bench.index[0] :].copy()
     if not d.index.isin(bench.index).all():
         raise ValueError("日期与基准冲突")
-    if len(d) < 250:
+    if d.empty or (not historical and len(d) < 250):
         raise ValueError(f"历史仅 {len(d)} 条，未满 250 条")
     dates = bench.loc[d.index[0] :].index
     missing = dates.difference(d.index)
-    if len(missing) > 20 or dates[-1] in missing:
+    if not historical and (len(missing) > 20 or dates[-1] in missing):
         raise ValueError(f"缺少 {len(missing)} 日或末日缺价")
     if len(missing):
         d = d.reindex(dates)
@@ -231,15 +234,41 @@ def align(d, bench, code, sector):
     return d.reset_index(), missing.strftime("%Y-%m-%d").tolist()
 
 
-def download(folder, pool, bench, fetch, workers, force=False, audit_name="audit.json"):
+def download(
+    folder,
+    pool,
+    bench,
+    fetch,
+    workers,
+    force=False,
+    audit_name="audit.json",
+    timeline=None,
+):
     end = bench.index[-1].date()
 
     def one(item):
         code, sector = item
         info = dict(code=code, industry=sector)
         try:
-            d, info["update"] = refresh(folder, code, end, fetch, force)
-            daily, info["gaps"] = align(d, bench, code, sector)
+            historical = timeline is not None
+            d, info["update"] = refresh(folder, code, end, fetch, force, historical)
+            daily, info["gaps"] = align(d, bench, code, sector, historical)
+            if historical:
+                membership, labels, _, exits = timeline
+                info["last"] = str(d.index[-1].date())
+                info["industryChanges"] = max(
+                    0,
+                    int(labels[code].dropna().ne(labels[code].dropna().shift()).sum())
+                    - 1,
+                )
+                if code in exits and d.index[-1] >= exits[code].day:
+                    raise ValueError("终止结算必须晚于最后一条行情")
+                daily = history.apply_history(
+                    daily, membership[code], labels[code], exits.get(code)
+                )
+                info["industry"] = daily.industry.iloc[-1]
+                info["settled"] = code in exits
+                info["activeDays"] = int(daily.in_pool.sum())
             info["records"] = len(daily) - len(info["gaps"])
             return daily, info
         except Exception as exc:
@@ -263,15 +292,20 @@ def download(folder, pool, bench, fetch, workers, force=False, audit_name="audit
         details=details,
     )
     save(folder / audit_name, json.dumps(audit, ensure_ascii=False, indent=2))
-    if len(frames) < max(30, 0.9 * len(pool)):
+    if (timeline is not None and len(frames) != len(pool)) or len(frames) < max(
+        30, 0.9 * len(pool)
+    ):
         raise ValueError(f"有效股票不足，详见 {folder / audit_name}")
     return pd.concat(frames, ignore_index=True), audit
 
 
-def generate(provider, scope, offline=False, force=False):
+def generate(provider, scope, offline=False, force=False, history_dir=None):
     folder = ROOT / "data" / "market" / provider
-    out = ROOT / "output" / "v34" / provider / scope
+    out = ROOT / "output" / "v35" / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
+    if history_dir:
+        label = PROVIDERS[provider] + " · 自备历史名单"
+        out = out / "custom"
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
     now = dt.datetime.now(CHINA)
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
@@ -279,7 +313,12 @@ def generate(provider, scope, offline=False, force=False):
         session = index.index[-1].date()
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
             raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
-        pool = members(folder, scope, offline, session, force)
+        timeline = None
+        if scope == "history":
+            timeline = history.timeline(history_dir or history.BUILTIN, index.index)
+            pool = dict.fromkeys(timeline[0].columns, "历史行业")
+        else:
+            pool = members(folder, scope, offline, session, force)
         data, audit = download(
             folder,
             pool,
@@ -288,11 +327,14 @@ def generate(provider, scope, offline=False, force=False):
             4 if provider == "sina" else 1,
             force,
             scope + "-audit.json",
+            timeline,
         )
     print(f"基准截至 {audit['end']}，计算 B 至 J 九组策略及压力测试…", flush=True)
     prepared = prepare(data)
     rows = len(data)
     del data
+    if timeline is not None:
+        prepared["swaps"] = history.swap_schedule(timeline[3], prepared["volume"])
     result = run(prepared)
     excluded = len(pool) - audit["included"]
     lag = (cutoff(now) - session).days
@@ -302,6 +344,47 @@ def generate(provider, scope, offline=False, force=False):
         + f"基准为中证 500 价格指数。请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
         "个股前复权，行业与板块规则近似回填，存在幸存者偏差，历史测算不代表未来收益"
     )
+    if timeline is not None:
+        members_by_day, labels, steps, exits = timeline
+        stale_codes = [
+            r["code"]
+            for r in audit["details"]
+            if r["last"] < audit["end"] and not r["settled"]
+        ]
+        audit["snapshots"] = steps
+        audit["settlements"] = {
+            c: dict(
+                date=str(v.day.date()),
+                source=v.source,
+                **(
+                    dict(successor=v.successor, ratio=v.value)
+                    if v.successor
+                    else dict(price=v.value)
+                ),
+            )
+            for c, v in exits.items()
+        }
+        audit["unresolved"] = stale_codes
+        coverage = (members_by_day & labels.notna()).sum(axis=1) / members_by_day.sum(
+            axis=1
+        )
+        notice = (
+            stale
+            + f"中证 500 基准。{len(steps)} 份快照，最小行业覆盖 {coverage.min():.1%}。最近披露 {steps[-1]['published']}。{len(stale_codes)} 只末日缺价且无结算记录，按前收冻结估值。历史分类日期可能经过事后修订。"
+        )
+        note = (
+            "按自备成分及行业日期回放。"
+            if history_dir
+            else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
+        )
+        notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
+        result["timeline"] = dict(
+            snapshots=steps,
+            unresolved=stale_codes,
+            settlements=audit["settlements"],
+            coverage=float(coverage.min()),
+            note=note,
+        )
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -379,16 +462,23 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.4 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.5 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="仅读取行情缓存")
     mode.add_argument("--force", action="store_true", help="忽略缓存并重新下载")
     cli.add_argument("--no-open", action="store_true", help="只生成，不启动浏览器")
+    cli.add_argument(
+        "--history-dir",
+        type=Path,
+        help="自备历史成分、行业和可选现金结算和换股文件的目录",
+    )
     args = cli.parse_args()
+    if args.history_dir and args.scope != "history":
+        cli.error("--history-dir 仅限 --scope history")
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.4  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.5  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [
@@ -408,7 +498,9 @@ def main():
             if choice in (4, 5):
                 return schedule(args.provider, args.scope, remove=choice == 5)
             args.offline, args.force = choice == 2, choice == 3
-    page = generate(args.provider, args.scope, args.offline, args.force)
+    page = generate(
+        args.provider, args.scope, args.offline, args.force, args.history_dir
+    )
     if not args.no_open:
         webbrowser.open(page.as_uri())
 

@@ -224,7 +224,7 @@ def risk_profile(p, weights):
     return out
 
 
-def rebalance_review(prices, snapshots):
+def rebalance_review(prices, snapshots, swaps=None):
     """Compare actual E fills vs leaving the previous holdings unchanged."""
     rows = []
     for i, old, cash, new, remaining, fee in snapshots:
@@ -242,13 +242,21 @@ def rebalance_review(prices, snapshots):
             )
 
         before, after = values(old, cash), values(new, remaining)
-        if not np.isfinite(before).all():
+        # A static basket cannot represent a share conversion within the window.
+        converted = any(
+            old_code in old or old_code in new
+            for day, events in (swaps or {}).items()
+            if window.index[0] < day <= window.index[-1]
+            for old_code, _, _ in events
+        )
+        if converted or not np.isfinite(before).all() or not np.isfinite(after).all():
             rows.append(
                 dict(
                     date=str(window.index[0].date()),
                     days=end - i,
                     fee=fee,
                     missing=True,
+                    converted=converted,
                 )
             )
             continue

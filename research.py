@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,22 @@ from briefing import daily_report
 from trend import rotation_plan, validation_report
 from validation import cache_history, periods
 from dual import CFG, ROOT, V3, STEP, RF, RISK, demo, prepare, portfolio, scores
+
+
+def settle(p, i, held, cash, loadings=None):
+    """Apply cash payouts and exchange whole shares before rebalancing."""
+    day = p["close"].index[i]
+    for code in p.get("settlements", {}).get(day, ()):
+        if code in held:
+            cash += held.pop(code) * p["close"].at[day, code]
+    for old, new, ratio in p.get("swaps", {}).get(day, ()):
+        if old in held:
+            shares = int(int(held.pop(old)) * Decimal(str(ratio)))
+            if shares:
+                held[new] = held.get(new, 0) + shares
+                if loadings is not None:
+                    loadings.setdefault(new, loadings[old])
+    return cash
 
 
 def execute(p, i, plan, held, cash, extra_bps=0):
@@ -63,7 +80,7 @@ def execute(p, i, plan, held, cash, extra_bps=0):
             equity * RISK["industry_cap"] - used,
             equity * RISK["max_pos_weight"] - held.get(s, 0) * prices[s],
         )
-        buy = min(q - held.get(s, 0), int(room / prices[s] // 100) * 100)
+        buy = min((q - held.get(s, 0)) // 100, int(room / prices[s] // 100)) * 100
         while buy > 0 and buy * prices[s] + charge(buy * prices[s], "buy") > cash:
             buy -= 100
         if buy > 0:
@@ -105,6 +122,7 @@ def stress(p, plans, start, cash0, extra_bps):
     held, cash, fees = {}, cash0, 0.0
     nav = [1.0]
     for i in range(start + 1, len(p["close"])):
+        cash = settle(p, i, held, cash)
         if i - 1 in plans:
             cash, paid, _ = execute(p, i, plans[i - 1], held, cash, extra_bps)
             fees += paid
@@ -202,6 +220,15 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     sector = g * (peer - market) if np.isfinite(peer) else 0.0
                     specific = p["ret"].at[dates[i], s] - systematic - sector
                     attribution[:3] += prior * np.array([systematic, sector, specific])
+            swaps = p.get("swaps", {}).get(dates[i], ())
+            if name == "E" and swaps:
+                px = p["close"].iloc[i]
+                before = cash + sum(px[k] * n for k, n in held.items())
+                cash = settle(p, i, held, cash, loadings)
+                after = cash + sum(px[k] * n for k, n in held.items())
+                attribution[2] += (after - before) / cash0
+            else:
+                cash = settle(p, i, held, cash)
             if i - 1 in signals:
                 plan = plans[i - 1]
                 if name == "E":
@@ -250,6 +277,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             regime=by_regime,
             alerts=alerts,
         )
+        if p.get("members") is not None:
+            reports[name]["frozen"] = {
+                code: float(q * px[code] / value)
+                for code, q in held.items()
+                if p["volume"].iloc[-1][code] == 0
+            }
         if name in ("B", "E", "H", "I", "J"):
             stress_cases[name] = [
                 dict(
@@ -341,7 +374,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         rotation=json.loads(
             rotation_table.reset_index(names="industry").to_json(orient="records")
         ),
-        reviews=rebalance_review(p["close"], snapshots),
+        reviews=rebalance_review(p["close"], snapshots, p.get("swaps")),
         before=before,
         after=after,
         external=holdings is not None,
