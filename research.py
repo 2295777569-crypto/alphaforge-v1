@@ -415,6 +415,10 @@ def main():
         out = out / "holdings"
     if args.as_of:
         out = out / "archive" / args.as_of.isoformat()
+    write_report(result, out, args.refresh_demo)
+
+
+def write_report(result, out, refresh_demo=False):
     (out / "daily").mkdir(parents=True, exist_ok=True)
     result["briefing"] = daily_report(result)
     raw = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -427,7 +431,7 @@ def main():
     (out / "results.json").write_text(raw, encoding="utf8")
     template = (ROOT / "v3_dashboard.html").read_text(encoding="utf8")
     script = "window.alphaForgeResearch=" + raw.replace("<", "\\u003c") + ";"
-    if args.refresh_demo:
+    if refresh_demo:
         (ROOT / "assets/research-demo.js").write_text(
             "// Generated synthetic data: python research.py --demo --refresh-demo\n"
             + script
@@ -443,7 +447,9 @@ def main():
         '<script src="assets/research-demo.js"></script>',
         "<script>" + script + "</script>",
     )
-    (out / "index.html").write_text(html, encoding="utf8")
+    temp = out / "index.html.tmp"
+    temp.write_text(html, encoding="utf8")
+    temp.replace(out / "index.html")
     print(out / "index.html")
 
 

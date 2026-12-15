@@ -1,0 +1,337 @@
+"""V3.3 daily update and research. Never load V1 pickle files or account state."""
+
+import argparse
+import csv
+import datetime as dt
+import json
+import re
+import sys
+import webbrowser
+from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import market_sources as sources
+from market_sources import INDEX, PRICES, FIELDS, PROVIDERS
+from research import ROOT, prepare, run, write_report
+
+DAYS = 1061
+SCOPE = {
+    "sample": "固定百股样本",
+    "zz500": "中证 500 当前成分股",
+    "all": "当前全 A 清单",
+}
+CHINA = dt.timezone(dt.timedelta(hours=8))
+
+
+def cutoff(now):
+    local = now.astimezone(CHINA)
+    return local.date() - dt.timedelta(days=local.time() < dt.time(15, 15))
+
+
+def limit(code):
+    if code.startswith("bj"):
+        return 0.30
+    return 0.20 if code.startswith(("sz30", "sh68")) else 0.10
+
+
+def save(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf8")
+    tmp.replace(path)
+
+
+def members(folder, scope, offline):
+    if scope == "sample":
+        with (ROOT / "data/sample100.csv").open(encoding="utf8") as f:
+            pool = {
+                s: r["industry"] for r in csv.DictReader(f) for s in r["codes"].split()
+            }
+        if len(pool) != 100:
+            raise ValueError("固定样本清单不完整")
+    else:
+        path = folder / (scope + ".json")
+        pool = (
+            json.loads(path.read_text(encoding="utf8"))
+            if offline
+            else (sources.csi500() if scope == "zz500" else sources.universe())
+        )
+    if not pool or not all(
+        re.fullmatch(r"(?:sh|sz|bj)\d{6}", s) and s != INDEX and isinstance(g, str)
+        for s, g in pool.items()
+    ):
+        raise ValueError("股票池格式异常")
+    if scope == "zz500" and len(pool) != 500:
+        raise ValueError("中证 500 成分数量异常")
+    if scope != "sample" and not offline:
+        save(path, json.dumps(pool, ensure_ascii=False))
+    return pool
+
+
+def validate(d, code, *, partial=False):
+    if (
+        d.empty
+        or not d.index.is_unique
+        or not d.index.is_monotonic_increasing
+        or d.index.hasnans
+        or not d.index.equals(d.index.normalize())
+        or (d.index.dayofweek >= 5).any()
+    ):
+        raise ValueError("缺少日线、日期重复或非交易日")
+    if (
+        not np.isfinite(d[FIELDS]).all().all()
+        or (d[PRICES] <= 0).any().any()
+        or (d.volume < 0).any()
+    ):
+        raise ValueError("价格或成交量异常")
+    if (d.high < d[["open", "low", "close"]].max(axis=1)).any() or (
+        d.low > d[["open", "close"]].min(axis=1)
+    ).any():
+        raise ValueError("高低价与开收盘冲突")
+    # Screening heuristic. A large legal move can also trigger a review.
+    large = d.close.pct_change(fill_method=None).abs().gt(limit(code) + 0.01)
+    if code != INDEX and len(d) < DAYS and not partial:
+        large.iloc[:5] = False  # 新股上市前五日可能无涨跌幅限制
+    if large.any():
+        raise ValueError(f"{large.idxmax().date()} 异常跳价，请核对复权与交易规则")
+
+
+def refresh(folder, code, end, fetch, force=False):
+    """Keep adjusted series coherent across dividends. Replace only verified files."""
+    path = folder / (code + ".csv")
+    old = None
+    if path.is_file() and not force:
+        old = pd.read_csv(
+            path, index_col="date", parse_dates=["date"], float_precision="round_trip"
+        )
+        validate(old, code)
+        if old.index[-1].date() > end:
+            raise ValueError("缓存含未来日期，请检查系统时钟")
+        if code == INDEX and len(old) != DAYS:
+            raise ValueError("基准缓存记录不完整，请全量刷新")
+        if not fetch or (code != INDEX and old.index[-1].date() == end):
+            return old, "缓存"
+    if not fetch:
+        raise ValueError("离线缓存不存在")
+    mode = "全量"
+    current = None
+    if old is not None and code != INDEX:
+        n = (end - old.index[-1].date()).days + 8
+        if n < DAYS:
+            new = fetch(code, end, n)
+            validate(new, code, partial=True)
+            overlap = old.index.intersection(new.index)
+            if (
+                len(overlap) >= 3
+                and old.index[-1] in overlap
+                and old.loc[new.index[0] :].index.equals(overlap)
+                and np.allclose(
+                    old.loc[overlap, FIELDS],
+                    new.loc[overlap, FIELDS],
+                    rtol=1e-9,
+                    atol=1e-9,
+                )
+            ):
+                current = pd.concat([old.loc[old.index < new.index[0]], new]).tail(DAYS)
+                mode = "增量"
+            else:
+                mode = "重叠期变化，已全量重取"
+    if current is None:
+        current = fetch(
+            code, end, DAYS + int(end < dt.datetime.now(CHINA).date())
+        ).tail(DAYS)
+    validate(current, code)
+    last = current.index[-1].date()
+    if code == INDEX:
+        if (
+            len(current) < DAYS
+            or last > end
+            or (end - last).days > 12
+            or current.index.to_series().diff().max().days > 13
+        ):
+            raise ValueError("中证 500 基准异常、过期或历史不足")
+    elif last != end:
+        raise ValueError(f"末日缺价，最后记录 {last}")
+    if code == INDEX and old is not None:
+        shared = old.index[old.index >= current.index[0]]
+        if not shared.isin(current.index).all():
+            raise ValueError("基准缺少已有交易日，保留原缓存")
+    if old is not None and (
+        last < old.index[-1].date() or len(current) < 0.95 * len(old)
+    ):
+        raise ValueError("行情回退或记录数异常缩水，保留原缓存")
+    save(path, current.to_csv(index_label="date"))
+    return current, mode
+
+
+def align(d, bench, code, sector):
+    if not sector:
+        raise ValueError("无唯一行业标签")
+    d = d.loc[bench.index[0] :].copy()
+    if not d.index.isin(bench.index).all():
+        raise ValueError("日期与基准冲突")
+    if len(d) < 250:
+        raise ValueError(f"历史仅 {len(d)} 条，未满 250 条")
+    dates = bench.loc[d.index[0] :].index
+    missing = dates.difference(d.index)
+    if len(missing) > 20 or dates[-1] in missing:
+        raise ValueError(f"缺少 {len(missing)} 日或末日缺价")
+    if len(missing):
+        d = d.reindex(dates)
+        # Valuation only. Never turn missing sessions into real trades.
+        previous = d.close.ffill()
+        for col in PRICES:
+            d.loc[missing, col] = previous.loc[missing]
+        d.loc[missing, "volume"] = 0
+    d["code"], d["industry"] = code, sector
+    d["benchmark"] = bench.reindex(dates)
+    active = d.volume > 0
+    move = d.close.pct_change(fill_method=None)
+    bound = limit(code) - 0.002
+    d["eligible"] = active & ((~dates.isin(missing)).cumsum() >= 250)
+    d["buyable"] = active & (move < bound)
+    d["sellable"] = active & (move > -bound)
+    return d.reset_index(), missing.strftime("%Y-%m-%d").tolist()
+
+
+def download(folder, pool, end, fetch, workers, force=False, audit_name="audit.json"):
+    index, _ = refresh(folder, INDEX, end, fetch, force)
+    bench = index.close
+    end = bench.index[-1].date()
+
+    def one(item):
+        code, sector = item
+        info = dict(code=code, industry=sector)
+        try:
+            d, info["update"] = refresh(folder, code, end, fetch, force)
+            daily, info["gaps"] = align(d, bench, code, sector)
+            info["records"] = len(daily) - len(info["gaps"])
+            return daily, info
+        except Exception as exc:
+            info["error"] = f"{type(exc).__name__} {str(exc)[:160]}"
+            return None, info
+
+    frames, details = [], []
+    with ThreadPoolExecutor(workers) as executor:
+        for i, (frame, info) in enumerate(executor.map(one, pool.items()), 1):
+            if frame is not None:
+                frames.append(frame)
+            details.append(info)
+            if i % 20 == 0 or i == len(pool):
+                print(f"已检查 {i}/{len(pool)} 只，可用 {len(frames)} 只", flush=True)
+    audit = dict(
+        end=str(end),
+        start=str(bench.index[0].date()),
+        requested=len(pool),
+        included=len(frames),
+        gaps=sum(len(r.get("gaps", [])) for r in details),
+        details=details,
+    )
+    save(folder / audit_name, json.dumps(audit, ensure_ascii=False, indent=2))
+    if len(frames) < max(30, 0.5 * len(pool)):
+        raise ValueError(f"有效股票不足，详见 {folder / audit_name}")
+    return pd.concat(frames, ignore_index=True), audit
+
+
+def generate(provider, scope, offline=False, force=False):
+    folder = ROOT / "data" / "market" / provider
+    out = ROOT / "output" / "v33" / provider / scope
+    label = PROVIDERS[provider] + " · " + SCOPE[scope]
+    print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
+    pool = members(folder, scope, offline)
+    now = dt.datetime.now(CHINA)
+    with nullcontext(None) if offline else sources.feed(provider) as fetch:
+        data, audit = download(
+            folder,
+            pool,
+            cutoff(now),
+            fetch,
+            4 if provider == "sina" else 1,
+            force,
+            scope + "-audit.json",
+        )
+    print(f"基准截至 {audit['end']}，计算 B 至 H 七组策略及压力测试…", flush=True)
+    prepared = prepare(data)
+    rows = len(data)
+    del data
+    result = run(prepared)
+    excluded = len(pool) - audit["included"]
+    notice = (
+        f"请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
+        "个股前复权，行业与板块规则近似回填，存在幸存者偏差，历史测算不代表未来收益"
+    )
+    audit.update(
+        provider=provider, scope=scope, offline=offline, generated=now.isoformat()
+    )
+    result["demo"] = False
+    result["source"] = dict(
+        market=label + (" · 离线" if offline else " · 历史回测"),
+        notice=notice,
+        cache=False,
+        excluded=excluded,
+        stocks=audit["included"],
+        days=len(prepared["close"]),
+        rows=rows,
+    )
+    write_report(result, out)
+    save(out / "audit.json", json.dumps(audit, ensure_ascii=False, indent=2))
+    print(notice)
+    for name, stat in result["stats"].items():
+        print(f"{name}  年化 {stat['annual']:8.2%}  最大回撤 {stat['drawdown']:8.2%}")
+    return out / "index.html"
+
+
+def choose(prompt, options):
+    for i, label in enumerate(options, 1):
+        print(f"  {i}  {label}")
+    answer = input(prompt + "（回车默认 1） ").strip() or "1"
+    if answer not in [str(i) for i in range(1, len(options) + 1)]:
+        raise ValueError("选项无效")
+    return int(answer) - 1
+
+
+def main():
+    cli = argparse.ArgumentParser(description="AlphaForge V3.3 · 真实行情与研究报告")
+    cli.add_argument("--provider", choices=PROVIDERS, default="sina")
+    cli.add_argument("--scope", choices=SCOPE, default="sample")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="仅读取行情缓存")
+    mode.add_argument("--force", action="store_true", help="忽略缓存并重新下载")
+    cli.add_argument("--no-open", action="store_true", help="只生成，不启动浏览器")
+    args = cli.parse_args()
+    if len(sys.argv) == 1:
+        print("\nAlphaForge V3.3  ·  历史研究，不连接交易账户\n")
+        choice = choose(
+            "请选择",
+            [
+                "一键更新并回测百股样本（新浪）",
+                "选择范围与行情源",
+                "离线回测缓存",
+                "强制重新下载并回测",
+            ],
+        )
+        if choice:
+            args.scope = list(SCOPE)[choose("范围", list(SCOPE.values()))]
+            args.provider = list(PROVIDERS)[
+                choose("个股及指数行情源", list(PROVIDERS.values()))
+            ]
+            args.offline, args.force = choice == 2, choice == 3
+    page = generate(args.provider, args.scope, args.offline, args.force)
+    if not args.no_open:
+        webbrowser.open(page.as_uri())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"未生成新报告。{type(exc).__name__} {exc}", file=sys.stderr)
+        print(
+            "请检查网络、交易日期及 data/market 内的检查记录，或换源重试。不会改用合成数据。",
+            file=sys.stderr,
+        )
+        sys.exit(1)
