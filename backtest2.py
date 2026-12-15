@@ -69,7 +69,7 @@ def neutralized_block(F, names, size_df, vol_df, ncfg, sl):
             for n in names}
 
 
-def market_state(close, cfg):
+def market_state(close, cfg, members=None):
     """全市场等权指数的状态投票 → 目标仓位序列（0~1）
     三票：① 站上 MA60 ② MA60 在 MA120 之上 ③ 20日波动未进历史高分位
     预热期（前 250 日）默认满仓，不给早期样本喂假信号。
@@ -81,7 +81,10 @@ def market_state(close, cfg):
     ma_f, ma_s = tc.get("ma_fast", 60), tc.get("ma_slow", 120)
     pmap = tc.get("position_map", {0: 0.2, 1: 0.4, 2: 0.7, 3: 1.0})
 
-    ew = (1 + close.pct_change(fill_method=None).mean(axis=1).fillna(0)).cumprod()
+    returns = close.pct_change(fill_method=None)
+    if members is not None:
+        returns = returns.where(members)
+    ew = (1 + returns.mean(axis=1).fillna(0)).cumprod()
     ma20 = ew.rolling(20).mean()
     v1 = (ew > ew.rolling(ma_f).mean())
     v2 = (ew.rolling(ma_f).mean() > ew.rolling(ma_s).mean())

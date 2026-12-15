@@ -93,6 +93,22 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("timeline"):
+        hist = d["timeline"]
+        lines.extend(
+            [
+                "",
+                "## 历史名单与缺价",
+                "",
+                f"使用 {len(hist['snapshots'])} 份快照，最新名单从 {hist['snapshots'][-1]['start']} 启用。最低行业覆盖率 {pct(hist['coverage'])}。",
+                f"期末缺价且未结算 {len(hist['unresolved'])} 只。冻结金额按前收估值。",
+            ]
+        )
+        for name, stats in d["stats"].items():
+            if stats["frozen"]:
+                lines.append(
+                    f"- {name} 组期末冻结占比 {pct(sum(stats['frozen'].values()))}。"
+                )
     c = d["comparison"]
     if c:
         gap = c["H"]["total"] - c["E"]["total"]

@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V3.4 · 策略研究</title>
+<title>AlphaForge V3.5 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -53,11 +53,27 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
 @media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V3.4</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V3.5</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
 <main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="trend" aria-pressed="true">轮动验证</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+</div>
+<div id="history" class="view" hidden>
+<div class="grid kpis" id="historyCards"></div>
+<section>
+<div class="row"><h2>历次成分变更</h2><label>生效区间　<select id="snapshot"></select></label></div>
+<p id="historyNote" class="hint"></p>
+<div id="memberSteps" class="scroll"></div>
+<div class="grid">
+<div><h3>本期调入</h3><p id="incoming"></p></div>
+<div><h3>本期调出</h3><p id="outgoing"></p></div>
+</div>
+<small>名单在披露之后且不早于指定生效日的首个行情日启用。调出后不可买入，已有持仓在后续调仓时按可卖状态处理。第一行是窗口初始名单。</small>
+</section>
+<section><h2>换股、现金结算与期末冻结持仓</h2>
+<div class="scroll" id="eventsTable"></div><p id="endNote"></p><div class="scroll" id="endTable"></div>
+<small>停止报价或停牌时使用前收估值，禁止按该价格虚拟卖出。占比为期末零成交量持仓占组合净值的比例，包含普通停牌。未结算的头寸可能高估或低估净值。</small></section>
 </div>
 <div id="trend" class="view">
 <div class="row research-controls"><h2>轮动策略验证</h2><div class="row">
@@ -306,7 +322,7 @@ function render(d){
  const count=completed.filter(v=>v.after.total>v.before.total).length;
  el('reviewHint').textContent=completed.length?'完整可比的 '+completed.length+' 次调仓中，有 '+count+' 次扣费后跑赢原持仓。':'暂无可比较的完整调仓期。';
  table('review',['调仓日','日数','原仓收益','调仓后收益','收益差','原仓回撤','调仓后回撤','费用 / 元'],
-   d.reviews.map(v=>[v.date,v.days,v.missing?'缺价':signed(v.before.total),v.missing?'—':signed(v.after.total),v.missing?'—':pp(v.after.total-v.before.total),v.missing?'—':pct(v.before.drawdown),v.missing?'—':pct(v.after.drawdown),fmt(v.fee)]));
+   d.reviews.map(v=>[v.date,v.days,v.missing?(v.converted?'涉及换股':'缺价'):signed(v.before.total),v.missing?'—':signed(v.after.total),v.missing?'—':pp(v.after.total-v.before.total),v.missing?'—':pct(v.before.drawdown),v.missing?'—':pct(v.after.drawdown),fmt(v.fee)]));
  // All metrics share the same split boundary and the same simulated holdings.
  const report=d.validation,trend=d.trend,keys=['B','E','I','J','基准'];
  const split=el('slice'),contrast=el('contrast');
@@ -375,6 +391,29 @@ function render(d){
  ].map((v,i)=>[...v,risk.checks[i]?'通过':'未通过']));
  table('trendRoster',['代码','行业','综合分','20 日','60 日','120 日','动量分','行业分','核心分','I 权重','J 权重'],
    trend.picks.map(v=>[v.code,v.industry,points(v.score),signed(v.r20),signed(v.r60),signed(v.r120),points(v.momentum),points(v.sectorScore),points(v.Beta),pct(v.weight),pct(v.scaled)]));
+ if(d.timeline){
+   const timeline=d.timeline,steps=timeline.snapshots,selector=el('snapshot');
+   el('historyTab').hidden=false;
+   cards('historyCards',[
+     ['最新名单',steps.at(-1).count+' 只','披露于 '+steps.at(-1).published],
+     ['历史并集',d.source.stocks+' 只',steps.length+' 份快照'],
+     ['最低行业覆盖率',pct(timeline.coverage),'按每日名单统计'],
+     ['末日缺价',timeline.unresolved.length+' 只','未提供结算记录']
+   ]);
+   table('memberSteps',['报告期 / 生效日','披露日','实际启用','股票数','调入','调出','来源'],
+    steps.map((s,i)=>[s.effective,s.published,s.start,s.count,i?s.added.length:'—',i?s.removed.length:'—',s.source]));
+   steps.forEach((s,i)=>selector.add(new Option(s.start,i)));
+   selector.onchange=()=>{
+     const idx=Number(selector.value),step=steps[idx];
+     el('historyNote').textContent='使用 '+step.published+' 披露的名单，区间从 '+step.start+' 至 '+(steps[idx+1]?'下一期启用前':d.dates.at(-1))+'。'+timeline.note;
+     el('incoming').textContent=step.added.join('　')||'—';
+     el('outgoing').textContent=step.removed.join('　')||'—';
+   };
+   selector.value=steps.length-1;selector.onchange();
+   table('eventsTable',['原代码','结算日','承接代码','每股换股数 / 现金','公告编号'],Object.entries(timeline.settlements).map(([k,v])=>[k,v.date,v.successor||'现金',v.ratio??v.price,v.source]));
+   el('endNote').textContent=timeline.unresolved.length?'缺少末日报价且没有结算记录的股票有 '+timeline.unresolved.join('、')+'。':'未发现末日缺价且未结算的股票。';
+   table('endTable',['组合','期末冻结占比','涉及股票'],Object.entries(d.stats).map(([k,v])=>[names[k],pct(Object.values(v.frozen).reduce((a,b)=>a+b,0)),Object.keys(v.frozen).join('、')||'—']));
+ }
  const resize=()=>plots.forEach(c=>{if(c.getDom().clientWidth)c.resize()});
  for(const button of el('tabs').querySelectorAll('button')){
    button.onclick=()=>{
