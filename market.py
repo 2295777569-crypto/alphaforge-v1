@@ -6,10 +6,10 @@ import datetime as dt
 import json
 import re
 import sys
+import subprocess
 import webbrowser
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -45,7 +45,8 @@ def save(path, text):
     tmp.replace(path)
 
 
-def members(folder, scope, offline):
+def members(folder, scope, offline, session, force=False):
+    reuse = True
     if scope == "sample":
         with (ROOT / "data/sample100.csv").open(encoding="utf8") as f:
             pool = {
@@ -54,10 +55,11 @@ def members(folder, scope, offline):
         if len(pool) != 100:
             raise ValueError("固定样本清单不完整")
     else:
-        path = folder / (scope + ".json")
+        path = folder / f"{scope}-{session}.json"
+        reuse = offline or (not force and path.is_file())
         pool = (
             json.loads(path.read_text(encoding="utf8"))
-            if offline
+            if reuse
             else (sources.csi500() if scope == "zz500" else sources.universe())
         )
     if not pool or not all(
@@ -67,7 +69,12 @@ def members(folder, scope, offline):
         raise ValueError("股票池格式异常")
     if scope == "zz500" and len(pool) != 500:
         raise ValueError("中证 500 成分数量异常")
-    if scope != "sample" and not offline:
+    covered = sum(bool(g.strip()) for g in pool.values())
+    if covered < 0.95 * len(pool):
+        raise ValueError(
+            f"唯一行业标签仅覆盖 {covered}/{len(pool)}，未满 95%，请在收盘后重试。原清单保持不变"
+        )
+    if not reuse:
         save(path, json.dumps(pool, ensure_ascii=False))
     return pool
 
@@ -104,22 +111,31 @@ def refresh(folder, code, end, fetch, force=False):
     """Keep adjusted series coherent across dividends. Replace only verified files."""
     path = folder / (code + ".csv")
     old = None
-    if path.is_file() and not force:
-        old = pd.read_csv(
-            path, index_col="date", parse_dates=["date"], float_precision="round_trip"
-        )
-        validate(old, code)
+    if path.is_file():
+        try:
+            old = pd.read_csv(
+                path,
+                index_col="date",
+                parse_dates=["date"],
+                float_precision="round_trip",
+            )
+            validate(old, code)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            if not force:
+                raise
+            old = None
+    if old is not None:
         if old.index[-1].date() > end:
             raise ValueError("缓存含未来日期，请检查系统时钟")
-        if code == INDEX and len(old) != DAYS:
+        if code == INDEX and len(old) != DAYS and not force:
             raise ValueError("基准缓存记录不完整，请全量刷新")
-        if not fetch or (code != INDEX and old.index[-1].date() == end):
+        if not fetch or (not force and code != INDEX and old.index[-1].date() == end):
             return old, "缓存"
     if not fetch:
         raise ValueError("离线缓存不存在")
     mode = "全量"
     current = None
-    if old is not None and code != INDEX:
+    if not force and old is not None and code != INDEX:
         n = (end - old.index[-1].date()).days + 8
         if n < DAYS:
             new = fetch(code, end, n)
@@ -198,9 +214,7 @@ def align(d, bench, code, sector):
     return d.reset_index(), missing.strftime("%Y-%m-%d").tolist()
 
 
-def download(folder, pool, end, fetch, workers, force=False, audit_name="audit.json"):
-    index, _ = refresh(folder, INDEX, end, fetch, force)
-    bench = index.close
+def download(folder, pool, bench, fetch, workers, force=False, audit_name="audit.json"):
     end = bench.index[-1].date()
 
     def one(item):
@@ -232,7 +246,7 @@ def download(folder, pool, end, fetch, workers, force=False, audit_name="audit.j
         details=details,
     )
     save(folder / audit_name, json.dumps(audit, ensure_ascii=False, indent=2))
-    if len(frames) < max(30, 0.5 * len(pool)):
+    if len(frames) < max(30, 0.9 * len(pool)):
         raise ValueError(f"有效股票不足，详见 {folder / audit_name}")
     return pd.concat(frames, ignore_index=True), audit
 
@@ -242,13 +256,15 @@ def generate(provider, scope, offline=False, force=False):
     out = ROOT / "output" / "v33" / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
-    pool = members(folder, scope, offline)
     now = dt.datetime.now(CHINA)
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
+        index, _ = refresh(folder, INDEX, cutoff(now), fetch, force)
+        session = index.index[-1].date()
+        pool = members(folder, scope, offline, session, force)
         data, audit = download(
             folder,
             pool,
-            cutoff(now),
+            index.close,
             fetch,
             4 if provider == "sina" else 1,
             force,
@@ -260,8 +276,11 @@ def generate(provider, scope, offline=False, force=False):
     del data
     result = run(prepared)
     excluded = len(pool) - audit["included"]
+    lag = (cutoff(now) - session).days
+    stale = f"基准比日历截止日早 {lag} 天，请核对休市或数据延迟。" if lag > 0 else ""
     notice = (
-        f"请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
+        stale
+        + f"请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
         "个股前复权，行业与板块规则近似回填，存在幸存者偏差，历史测算不代表未来收益"
     )
     audit.update(
@@ -294,6 +313,46 @@ def choose(prompt, options):
     return int(answer) - 1
 
 
+def schedule(provider, scope, remove=False):
+    """Opt-in local task. Never register during updates, tests or installation."""
+    if sys.platform != "win32":
+        raise ValueError("自动更新菜单适用于 Windows，其他平台可定时运行 --no-open")
+    name = f"AlphaForge-V33-{provider}-{scope}"
+    command = subprocess.list2cmdline(
+        [
+            sys.executable,
+            str(ROOT / "market.py"),
+            "--provider",
+            provider,
+            "--scope",
+            scope,
+            "--no-open",
+        ]
+    )
+    if remove:
+        action = ["/Delete", "/TN", name, "/F"]
+        prompt = f"删除本机任务 {name}"
+    else:
+        action = [
+            "/Create",
+            "/TN",
+            name,
+            "/TR",
+            command,
+            "/SC",
+            "WEEKLY",
+            "/D",
+            "MON,TUE,WED,THU,FRI",
+            "/ST",
+            "17:30",
+            "/IT",
+        ]
+        prompt = f"创建本机任务 {name}，在每周一至周五本机时间 17:30 更新并回测"
+    if input(prompt + "？输入 Y 确认，其他键取消 ").strip().upper() == "Y":
+        subprocess.run(["schtasks.exe", *action], check=True)
+        input("任务设置已完成，回车退出。")
+
+
 def main():
     cli = argparse.ArgumentParser(description="AlphaForge V3.3 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
@@ -312,6 +371,8 @@ def main():
                 "选择范围与行情源",
                 "离线回测缓存",
                 "强制重新下载并回测",
+                "设置 Windows 定时更新",
+                "取消 Windows 定时更新",
             ],
         )
         if choice:
@@ -319,6 +380,8 @@ def main():
             args.provider = list(PROVIDERS)[
                 choose("个股及指数行情源", list(PROVIDERS.values()))
             ]
+            if choice in (4, 5):
+                return schedule(args.provider, args.scope, remove=choice == 5)
             args.offline, args.force = choice == 2, choice == 3
     page = generate(args.provider, args.scope, args.offline, args.force)
     if not args.no_open:

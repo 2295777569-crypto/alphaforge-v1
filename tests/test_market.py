@@ -105,6 +105,19 @@ class FeedTests(unittest.TestCase):
         )
         bs.logout.assert_called_once()
 
+    @patch.object(m.sys, "platform", "win32")
+    @patch.object(m.subprocess, "run")
+    def test_schedule_explicit_opt_in(self, execute):
+        with patch("builtins.input", side_effect=["", "Y", "", "Y", ""]):
+            m.schedule("sina", "sample")
+            execute.assert_not_called()
+            m.schedule("sina", "zz500")
+            args = execute.call_args.args[0]
+            self.assertIn("17:30", args)
+            self.assertIn("--scope zz500 --no-open", args[args.index("/TR") + 1])
+            m.schedule("sina", "zz500", remove=True)
+            self.assertIn("/Delete", execute.call_args.args[0])
+
     def test_failed_baostock_login(self):
         with patch.dict(sys.modules, baostock=Mock()):
             with self.assertRaisesRegex(RuntimeError, "登录失败"):
@@ -116,7 +129,7 @@ class FeedTests(unittest.TestCase):
             [m.limit(s) for s in ["bj920001", "sz300001", "sh688001", "sz000001"]],
             [0.3, 0.2, 0.2, 0.1],
         )
-        pool = m.members(ROOT, "sample", True)
+        pool = m.members(ROOT, "sample", True, dt.date(2024, 1, 1))
         self.assertEqual(len(pool), 100)
         self.assertEqual(len(set(pool.values())), 10)
 
@@ -182,22 +195,45 @@ class CacheTests(unittest.TestCase):
     def test_truncated_index_and_invalid_identity(self):
         with self.assertRaisesRegex(ValueError, "基准"):
             m.refresh(self.path, m.INDEX, self.end, Mock(return_value=self.data))
-        (self.path / "all.json").write_text('{"../bad":"sector"}')
+        (self.path / f"all-{self.end}.json").write_text('{"../bad":"sector"}')
         with self.assertRaisesRegex(ValueError, "股票池"):
-            m.members(self.path, "all", True)
+            m.members(self.path, "all", True, self.end)
 
     def test_failed_coverage_still_writes_audit(self):
         self.data.to_csv(self.path / (m.INDEX + ".csv"))
         with patch.object(m, "DAYS", 350), self.assertRaisesRegex(
             ValueError, "有效股票不足"
         ):
-            m.download(self.path, {"sh600001": "银行"}, self.end, None, 1)
+            m.download(self.path, {"sh600001": "银行"}, self.data.close, None, 1)
         self.assertIn(
             "error",
             json.loads((self.path / "audit.json").read_text(encoding="utf8"))[
                 "details"
             ][0],
         )
+
+    def test_low_industry_coverage_never_replaces_good_snapshot(self):
+        valid = {f"sh{600000+i}": "行业" for i in range(500)}
+        invalid = {k: (v if i < 403 else "") for i, (k, v) in enumerate(valid.items())}
+        with patch.object(feeds, "csi500", side_effect=[valid, invalid]) as api:
+            self.assertEqual(m.members(self.path, "zz500", False, self.end), valid)
+            self.assertEqual(m.members(self.path, "zz500", False, self.end), valid)
+            api.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "403/500"):
+                m.members(self.path, "zz500", False, self.end, force=True)
+        self.assertEqual(m.members(self.path, "zz500", True, self.end), valid)
+
+    def test_force_refresh_rejects_truncated_history(self):
+        prior = self.file.read_bytes()
+        with self.assertRaisesRegex(ValueError, "缩水"):
+            m.refresh(
+                self.path,
+                self.code,
+                self.end,
+                Mock(return_value=self.data.tail(10)),
+                force=True,
+            )
+        self.assertEqual(self.file.read_bytes(), prior)
 
     def test_offline_report_in_path_with_spaces(self):
         root = self.path / "研究 project"
@@ -213,7 +249,7 @@ class CacheTests(unittest.TestCase):
             code = f"sh{600000+i}"
             pool[code] = d.industry.iloc[0]
             d.set_index("date")[m.FIELDS].to_csv(folder / (code + ".csv"))
-        (folder / "all.json").write_text(json.dumps(pool))
+        (folder / f"all-{bench.index[-1].date()}.json").write_text(json.dumps(pool))
         with patch.object(m, "ROOT", root), patch.object(m, "DAYS", 361), patch.object(
             feeds, "get", side_effect=AssertionError()
         ), contextlib.redirect_stdout(io.StringIO()):
