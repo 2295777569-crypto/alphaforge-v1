@@ -28,3 +28,8 @@ config.local.json
 
 data/*.csv
 data/*.phase6_bak
+
+# V3.3 真实行情缓存及本地虚拟环境
+!data/sample100.csv
+data/market/
+.venv-market/

@@ -22,5 +22,23 @@ jobs:
       - run: python tests/test_v3.py
       - run: python tests/test_validation.py
       - run: python tests/test_research32.py
+      - run: python tests/test_market.py
       - run: python research.py --demo
       - run: node --test tests/performance.test.js
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: '研究 project'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check Windows bootstrap and market pipeline without market requests
+        shell: pwsh
+        run: |
+          & '.\研究 project\AlphaForge.cmd' --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & '.\研究 project\.venv-market\Scripts\python.exe' -X utf8 '.\研究 project\tests\test_market.py'

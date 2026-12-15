@@ -48,7 +48,8 @@ def fetch_sw_level1_list(retries=3):
     last = None
     for i in range(retries):
         try:
-            df = ak.sw_index_first_info()
+            api = getattr(ak, "index_first_info_sw", None) or ak.sw_index_first_info
+            df = api()
             if df is not None and len(df):
                 return df
             last = "空返回"

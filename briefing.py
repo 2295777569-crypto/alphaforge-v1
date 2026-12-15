@@ -24,6 +24,8 @@ def daily_report(result):
             else "本地 CSV · 历史研究"
         )
     )
+    if d["source"].get("market"):
+        label = d["source"]["market"] + "。" + d["source"]["notice"]
     source = "导入持仓" if d["external"] else "E 组回测期末持仓"
     target = d["target"]
     lines = [
