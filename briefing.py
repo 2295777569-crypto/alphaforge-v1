@@ -38,7 +38,13 @@ def daily_report(result):
         "| 组合 | 全期年化 | 最大回撤 | 最近 252 日 | 滚动达标比例 |",
         "|---|---:|---:|---:|---:|",
     ]
-    for k, name in (("B", "核心"), ("E", "12+8"), ("H", "动态因子")):
+    for k, name in (
+        ("B", "核心"),
+        ("E", "12+8"),
+        ("H", "动态因子"),
+        ("I", "强势轮动"),
+        ("J", "风控轮动"),
+    ):
         stat = d["stats"][k]
         annual = d["annual"][k]
         lines.append(
@@ -50,6 +56,43 @@ def daily_report(result):
             "年化按 252 个收益日计算。滚动窗口重叠，未满 252 日不判定达标。目标不参与选股。",
         ]
     )
+    cur = d["trend"]["risk"]
+    section = d["validation"]
+    lines.extend(
+        [
+            "",
+            "## 轮动验证",
+            "",
+            f"按最新收盘重算，J 组有 {cur['votes']} 项市场条件通过，仓位预算 {pct(cur['budget'])}。"
+            f"与 I 组共用 {cur['selected']} 只股票，J 的目标仓位 {pct(cur['target'])}。信号未实际执行。",
+            "",
+        ]
+    )
+    test = section["test"]
+    if test:
+        lines.extend(
+            [
+                f"从 {section['boundary']} 收盘起留出 {test['days']} 个收益日。低于 252 个收益日时不报告区间年化。",
+                "",
+                "| 组合 | 累计收益 | 年化 | 最大回撤 |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for key, row in test["metrics"].items():
+            lines.append(
+                f"| {key} | {pct(row['total'])} | {pct(row['annual'])} | {pct(row['drawdown'])} |"
+            )
+        blocks = [b["returns"] for b in section["blocks"] if b["complete"]]
+        if blocks:
+            wins = sum(b["J"] > b["B"] for b in blocks)
+            lines.extend(
+                [
+                    "",
+                    f"共 {len(blocks)} 个完整的 126 日区间，J 跑赢 B 的有 {wins} 个。历史分段仍可能受股票池选择偏差影响。",
+                ]
+            )
+    else:
+        lines.append("前 252 个收益日只作观察，目前没有留出段。")
     c = d["comparison"]
     if c:
         gap = c["H"]["total"] - c["E"]["total"]
