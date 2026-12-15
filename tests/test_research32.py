@@ -129,7 +129,10 @@ class ReportTests(unittest.TestCase):
             future, ["open", "high", "low", "close", "benchmark", "volume"]
         ] *= 2
         result = research.run(prepare(changed))
-        self.assertEqual(self.result["paths"]["H"][:151], result["paths"]["H"][:151])
+        for key in ["H", "I", "J"]:
+            self.assertEqual(
+                self.result["paths"][key][:151], result["paths"][key][:151]
+            )
 
     def test_holdings_and_target_do_not_change_model(self):
         shares = {self.p["close"].columns[0]: 100}

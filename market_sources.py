@@ -87,17 +87,25 @@ def universe():
     return {r["symbol"]: mapping.get(r["symbol"], "") for r in rows}
 
 
-def csi500():
+def index_members(symbol, count, session):
     """Join today's CSIndex file to the same industry snapshot used for all A shares."""
     import akshare as ak
 
-    data = ak.index_stock_cons_csindex(symbol="000905")
-    if len(data) != 500 or data["日期"].nunique() != 1:
-        raise ValueError("中证 500 成分表数量或日期异常")
+    data = ak.index_stock_cons_csindex(symbol=symbol)
+    if (
+        len(data) != count
+        or data["日期"].isna().any()
+        or data["日期"].nunique() != 1
+        or pd.Timestamp(data["日期"].iloc[0]).date() != pd.Timestamp(session).date()
+        or not data["指数代码"].astype(str).str.zfill(6).eq(symbol).all()
+    ):
+        raise ValueError(
+            f"指数 {symbol} 的成分数量、代码或日期与基准日 {session} 不匹配，请收盘后重试"
+        )
     prefixes = data["交易所"].map({"上海证券交易所": "sh", "深圳证券交易所": "sz"})
     codes = prefixes + data["成分券代码"].astype(str).str.zfill(6)
-    if codes.nunique() != 500 or codes.isna().any():
-        raise ValueError("中证 500 成分表代码异常")
+    if codes.nunique() != count or codes.isna().any():
+        raise ValueError("指数成分表代码异常")
     sectors = universe()
     return {s: sectors.get(s, "") for s in sorted(codes)}
 

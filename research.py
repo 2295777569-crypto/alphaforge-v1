@@ -21,6 +21,7 @@ from diagnostics import (
     selection_reasons,
 )
 from briefing import daily_report
+from trend import rotation_plan, validation_report
 from validation import cache_history, periods
 from dual import CFG, ROOT, V3, STEP, RF, RISK, demo, prepare, portfolio, scores
 
@@ -168,15 +169,21 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         reports["A"] = stats(paths["A"], bench)
     cash0 = CFG["backtest"]["start_cash"]
     stress_cases = {}
-    for name in V3["portfolios"]:
-        plans = {
-            t: portfolio(
-                adaptive_frame(frame, weights[t]) if name == "H" else frame,
-                name,
-                p["timing"].votes.iloc[t],
-            )
-            for t, frame in signals.items()
-        }
+    rotations = {t: rotation_plan(p, t, frame) for t, frame in signals.items()}
+    exposure = []
+    for name in [*V3["portfolios"], "I", "J"]:
+        if name in ("I", "J"):
+            idx = 0 if name == "I" else 1
+            plans = {t: value[idx] for t, value in rotations.items()}
+        else:
+            plans = {
+                t: portfolio(
+                    adaptive_frame(frame, weights[t]) if name == "H" else frame,
+                    name,
+                    p["timing"].votes.iloc[t],
+                )
+                for t, frame in signals.items()
+            }
         held, cash, fees, turn = {}, cash0, 0.0, 0.0
         nav = [1.0]
         attribution = np.zeros(4)
@@ -210,6 +217,15 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             value = cash + sum(px[k] * n for k, n in held.items())
             if not np.isfinite(value):
                 raise ValueError(f"持仓缺价 {dates[i]}，请补全停牌估值或退市结算")
+            if name == "J" and i - 1 in plans:
+                exposure.append(
+                    dict(
+                        signal=str(dates[i - 1].date()),
+                        executed=str(dates[i].date()),
+                        actual=float(1 - cash / value),
+                        **rotations[i - 1][2],
+                    )
+                )
             point = value / cash0
             high = max(high, point)
             risk = CFG["v1"]["risk"]
@@ -234,7 +250,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             regime=by_regime,
             alerts=alerts,
         )
-        if name in ("B", "E", "H"):
+        if name in ("B", "E", "H", "I", "J"):
             stress_cases[name] = [
                 dict(
                     bps=0,
@@ -278,6 +294,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         "H",
         p["timing"].votes.iloc[-1],
     )
+    trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
+    trend_rows = trend_i.assign(scaled=trend_j.weight).reset_index(names="code")
     codes = list(latest.index)
     corr = p["ret"].iloc[-60:][codes].corr().fillna(0)
     risk = p["ret"].iloc[-60:][codes].cov().fillna(0) @ latest.weight
@@ -309,6 +327,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             )
     return dict(
         target=target,
+        validation=validation_report(paths),
+        trend=dict(
+            risk=trend_risk,
+            history=exposure,
+            picks=json.loads(trend_rows.to_json(orient="records")),
+        ),
         annual={name: annual_windows(nav, target) for name, nav in paths.items()},
         comparison=comparison,
         adaptivePicks=list(adaptive.index),
@@ -425,6 +449,28 @@ def write_report(result, out, refresh_demo=False):
     pd.DataFrame(result["paths"], index=result["dates"]).to_csv(
         out / "nav.csv", index_label="date", encoding="utf-8-sig"
     )
+    history = pd.DataFrame(result["trend"]["history"]).drop(columns=["checks"])
+    history.to_csv(out / "exposure.csv", index=False, encoding="utf-8-sig")
+    blocks = result["validation"]["blocks"]
+    pd.DataFrame(
+        [
+            dict(
+                start=b["start"],
+                end=b["end"],
+                days=b["days"],
+                complete=b["complete"],
+                **b["returns"],
+            )
+            for b in blocks
+        ],
+        columns=[
+            "start",
+            "end",
+            "days",
+            "complete",
+            *result["validation"]["full"]["metrics"],
+        ],
+    ).to_csv(out / "holdout.csv", index=False, encoding="utf-8-sig")
     daily_path = out / "daily" / (result["dates"][-1] + ".md")
     daily_path.write_text(result["briefing"], encoding="utf8")
     print(daily_path)

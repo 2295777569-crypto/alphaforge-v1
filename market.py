@@ -1,4 +1,4 @@
-"""V3.3 daily update and research. Never load V1 pickle files or account state."""
+"""V3.4 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -23,7 +23,10 @@ SCOPE = {
     "sample": "固定百股样本",
     "zz500": "中证 500 当前成分股",
     "all": "当前全 A 清单",
+    "hs300": "沪深 300 当前成分股",
+    "etf2023": "510300 ETF 2023 年中报固定名单",
 }
+INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
 
 
@@ -45,6 +48,15 @@ def save(path, text):
     tmp.replace(path)
 
 
+def frozen_etf():
+    """Index holdings only (section 7.3.1), published on 2023-08-31."""
+    with (ROOT / "data/etf510300-20230630.csv").open(encoding="utf8") as f:
+        codes = [r["code"] for r in csv.DictReader(f)]
+    if len(codes) != 300 or len(set(codes)) != 300:
+        raise ValueError("2023 年中报固定名单不完整")
+    return codes
+
+
 def members(folder, scope, offline, session, force=False):
     reuse = True
     if scope == "sample":
@@ -57,18 +69,23 @@ def members(folder, scope, offline, session, force=False):
     else:
         path = folder / f"{scope}-{session}.json"
         reuse = offline or (not force and path.is_file())
-        pool = (
-            json.loads(path.read_text(encoding="utf8"))
-            if reuse
-            else (sources.csi500() if scope == "zz500" else sources.universe())
-        )
+        if reuse:
+            pool = json.loads(path.read_text(encoding="utf8"))
+        elif scope in INDEX_POOLS:
+            pool = sources.index_members(*INDEX_POOLS[scope], session)
+        else:
+            pool = sources.universe()
+            if scope == "etf2023":
+                pool = {code: pool.get(code, "") for code in frozen_etf()}
+        if scope == "etf2023" and set(pool) != set(frozen_etf()):
+            raise ValueError("固定名单与缓存不一致，请全量刷新")
     if not pool or not all(
         re.fullmatch(r"(?:sh|sz|bj)\d{6}", s) and s != INDEX and isinstance(g, str)
         for s, g in pool.items()
     ):
         raise ValueError("股票池格式异常")
-    if scope == "zz500" and len(pool) != 500:
-        raise ValueError("中证 500 成分数量异常")
+    if scope in INDEX_POOLS and len(pool) != INDEX_POOLS[scope][1]:
+        raise ValueError("指数成分数量异常")
     covered = sum(bool(g.strip()) for g in pool.values())
     if covered < 0.95 * len(pool):
         raise ValueError(
@@ -253,13 +270,15 @@ def download(folder, pool, bench, fetch, workers, force=False, audit_name="audit
 
 def generate(provider, scope, offline=False, force=False):
     folder = ROOT / "data" / "market" / provider
-    out = ROOT / "output" / "v33" / provider / scope
+    out = ROOT / "output" / "v34" / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
     now = dt.datetime.now(CHINA)
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
         index, _ = refresh(folder, INDEX, cutoff(now), fetch, force)
         session = index.index[-1].date()
+        if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
+            raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
         pool = members(folder, scope, offline, session, force)
         data, audit = download(
             folder,
@@ -270,7 +289,7 @@ def generate(provider, scope, offline=False, force=False):
             force,
             scope + "-audit.json",
         )
-    print(f"基准截至 {audit['end']}，计算 B 至 H 七组策略及压力测试…", flush=True)
+    print(f"基准截至 {audit['end']}，计算 B 至 J 九组策略及压力测试…", flush=True)
     prepared = prepare(data)
     rows = len(data)
     del data
@@ -280,7 +299,7 @@ def generate(provider, scope, offline=False, force=False):
     stale = f"基准比日历截止日早 {lag} 天，请核对休市或数据延迟。" if lag > 0 else ""
     notice = (
         stale
-        + f"请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
+        + f"基准为中证 500 价格指数。请求 {len(pool)} 只，剔除 {excluded} 只，{audit['gaps']} 个缺失股票交易日按前收估值并禁止交易。"
         "个股前复权，行业与板块规则近似回填，存在幸存者偏差，历史测算不代表未来收益"
     )
     audit.update(
@@ -301,6 +320,11 @@ def generate(provider, scope, offline=False, force=False):
     print(notice)
     for name, stat in result["stats"].items():
         print(f"{name}  年化 {stat['annual']:8.2%}  最大回撤 {stat['drawdown']:8.2%}")
+    held_out = result["validation"]["test"]
+    if held_out and held_out["days"] >= 252:
+        print(f"留出段 {held_out['days']} 个收益日，按分界日持仓和现金继续")
+        for name, row in held_out["metrics"].items():
+            print(f"{name}  年化 {row['annual']:8.2%}  最大回撤 {row['drawdown']:8.2%}")
     return out / "index.html"
 
 
@@ -317,6 +341,7 @@ def schedule(provider, scope, remove=False):
     """Opt-in local task. Never register during updates, tests or installation."""
     if sys.platform != "win32":
         raise ValueError("自动更新菜单适用于 Windows，其他平台可定时运行 --no-open")
+    # Preserve task names so upgrades can also remove V3.3 schedules.
     name = f"AlphaForge-V33-{provider}-{scope}"
     command = subprocess.list2cmdline(
         [
@@ -354,7 +379,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.3 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.4 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -363,7 +388,7 @@ def main():
     cli.add_argument("--no-open", action="store_true", help="只生成，不启动浏览器")
     args = cli.parse_args()
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.3  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.4  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

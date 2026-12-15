@@ -33,3 +33,4 @@ data/*.phase6_bak
 !data/sample100.csv
 data/market/
 .venv-market/
+!data/etf510300-20230630.csv

@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V3.3 · 双策略研究</title>
+<title>AlphaForge V3.4 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -46,14 +46,51 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #healthCompare td:first-child{color:#42617c}
 #years td:last-child{font-weight:600}
 @media(max-width:740px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#tabs button{padding:10px;font-size:13px}#tabs{flex-wrap:wrap;gap:0}#source{font-size:12px}nav button{font-size:12px}nav small.subtitle{display:none}h1{font-size:22px}.kpis small{font-size:11px}.kpis b{font-size:22px}#goalChart{height:250px}h2{font-size:16px}}
+.research-controls{margin-top:18px}.research-controls h2{margin:0}
+#exposure{height:245px}#holdoutCurve{height:305px}
+#summary34 b{font-size:clamp(17px,2vw,25px)}
+#trend .focus{background:white}#holdoutTable tr:nth-child(5){background:#e4f5f2}
+#holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
+@media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V3.3</small></strong><small class="subtitle">双策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
-<main><div class="row"><div><h1>核心组合 × Alpha 增强</h1><small id="dates"></small></div><span id="tag"></span></div>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V3.4</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="goal" aria-pressed="true">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
 </div>
-<div id="goal" class="view">
+<div id="trend" class="view">
+<div class="row research-controls"><h2>轮动策略验证</h2><div class="row">
+<label>区间　<select id="slice"><option value="test">留出段</option><option value="observation">观察段</option><option value="full">全期</option></select></label>
+<label>对照　<select id="contrast" aria-label="轮动对照组合"></select></label>
+</div></div>
+<div id="summary34" class="grid kpis"></div>
+<section>
+<div class="row"><h2>区间累计收益</h2><small id="testRange"></small></div>
+<div id="holdoutCurve" class="chart"></div>
+<small id="testNote"></small>
+</section>
+<div class="grid">
+<section><h2>同区间对照</h2><div id="holdoutTable" class="scroll"></div>
+<small>先观察 252 个收益日，随后按分界日净值重新归一化，持仓和现金连续。区间不足 252 日不显示年化。</small></section>
+<section><h2>留出段 · 每 126 日检验</h2><div class="scroll" id="folds"></div>
+<small id="foldNote"></small></section>
+</div>
+<section>
+<div class="row"><h2>J 组仓位变化</h2><small>目标仓位与次日模拟成交后的仓位</small></div>
+<div id="exposure" class="chart"></div>
+<small>仓位按每个调仓时点记录。实际持仓会受涨跌停、整手和交易成本影响。</small>
+</section>
+<section>
+<div class="row"><h2>最新收盘信号</h2><small id="trendDate"></small></div>
+<p id="trendState" class="hint"></p>
+<div id="voteTable" class="scroll"></div>
+<p>每满足一项增加 25% 仓位预算，起始预算为 25%。I、J 使用相同名单，J 按预算缩放每只股票的目标。未选满的名额保留现金。以下是按最新收盘价重算的研究信号，未实际执行。</p>
+<div id="trendRoster" class="scroll"></div>
+<small>综合分取多周期动量 50%、行业分 25%、核心分 25%。行业至少 3 个有效样本，最多占 4 席。仅选收盘高于 60 日均线且 60 日收益为正的股票。</small>
+</section>
+</div>
+<div id="goal" class="view" hidden>
 <div id="goals" class="grid kpis"></div>
 <section><div class="row section-title"><h2>滚动一年收益</h2><label>观察组合　<select class="watch" aria-label="观察组合"></select></label></div>
 <div id="goalChart" class="chart"></div>
@@ -115,7 +152,7 @@ if(!data) el('tag').textContent='请运行 python research.py --demo 并打开�
 else render(data);
 function render(d){
  const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
- const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子'};
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动'};
  const table=(id,head,rows)=>{
    const t=document.createElement('table');el(id).replaceChildren(t);
    [head,...rows].forEach((row,i)=>{
@@ -132,7 +169,7 @@ function render(d){
  }
  el('kind').textContent=el('tag').textContent;
  const ref=el('ref');
- for(const k of ['B','A','基准','C','D','F','G','H']){
+ for(const k of ['B','A','基准','C','D','F','G','H','I','J']){
    if(d.paths[k])ref.add(new Option(names[k]||k,k));
  }
  const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
@@ -147,8 +184,8 @@ function render(d){
    table('windows',['区间','收益日','E 12+8',names[k]||k,'收益差'],rows);
  };
  ref.onchange();
- table('stress',['单边附加成本','核心收益','E 收益','H 收益','H 减 E','E 最大回撤','H 最大回撤','E 总费用 / 元','H 总费用 / 元'],
-   d.stress.E.map((v,i)=>[v.bps+' bp',pct(d.stress.B[i].total),pct(v.total),pct(d.stress.H[i].total),pp(d.stress.H[i].total-v.total),pct(v.drawdown),pct(d.stress.H[i].drawdown),fmt(v.fees),fmt(d.stress.H[i].fees)]));
+ table('stress',['单边附加成本','核心收益','E 收益','H 收益','H 减 E','E 最大回撤','H 最大回撤','E 总费用 / 元','H 总费用 / 元','I 收益','J 收益','I 最大回撤','J 最大回撤'],
+   d.stress.E.map((v,i)=>[v.bps+' bp',pct(d.stress.B[i].total),pct(v.total),pct(d.stress.H[i].total),pp(d.stress.H[i].total-v.total),pct(v.drawdown),pct(d.stress.H[i].drawdown),fmt(v.fees),fmt(d.stress.H[i].fees),pct(d.stress.I[i].total),pct(d.stress.J[i].total),pct(d.stress.I[i].drawdown),pct(d.stress.J[i].drawdown)]));
  el('dates').textContent=d.dates[0]+' — '+d.dates.at(-1)+'　/　每 20 个记录日调仓';
  const plots=[];
  function draw(id,opt){
@@ -157,8 +194,8 @@ function render(d){
      grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
  }
  const paths=Object.entries(d.paths);
- const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',基准:'#71829c'};
- const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','E','H','基准'].includes(k)]))},
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',基准:'#71829c'};
+ const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','I','J','基准'].includes(k)]))},
    xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
    series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
      data:v.map(n=>+((n-1)*100).toFixed(2))}))});
@@ -200,7 +237,7 @@ function render(d){
    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  };
  const select=document.querySelector('.watch');
- for(const key of ['E','H','B','A','C','D','F','G'])if(d.paths[key])select.add(new Option(names[key],key));
+ for(const key of ['E','H','B','A','C','D','F','G','I','J'])if(d.paths[key])select.add(new Option(names[key],key));
  const target=d.target;
  const gChart=draw('goalChart',{});
  select.onchange=()=>{
@@ -270,6 +307,74 @@ function render(d){
  el('reviewHint').textContent=completed.length?'完整可比的 '+completed.length+' 次调仓中，有 '+count+' 次扣费后跑赢原持仓。':'暂无可比较的完整调仓期。';
  table('review',['调仓日','日数','原仓收益','调仓后收益','收益差','原仓回撤','调仓后回撤','费用 / 元'],
    d.reviews.map(v=>[v.date,v.days,v.missing?'缺价':signed(v.before.total),v.missing?'—':signed(v.after.total),v.missing?'—':pp(v.after.total-v.before.total),v.missing?'—':pct(v.before.drawdown),v.missing?'—':pct(v.after.drawdown),fmt(v.fee)]));
+ // All metrics share the same split boundary and the same simulated holdings.
+ const report=d.validation,trend=d.trend,keys=['B','E','I','J','基准'];
+ const split=el('slice'),contrast=el('contrast');
+ if(!report.test){
+   split.options[0].disabled=true;
+   split.value='full';
+ }
+ for(const key of ['B','I','E','基准'])contrast.add(new Option(names[key]||key,key));
+ const validationChart=draw('holdoutCurve',{});
+ function renderValidation(){
+   const part=report[split.value],refKey=contrast.value,refName=names[refKey]||refKey;
+   const start=split.value==='test'?report.observation.days:0;
+   const dates=d.dates.slice(start,start+part.days+1);
+   const j=part.metrics.J,refBook=part.metrics[refKey],long=part.days>=252;
+   const gain=long?'annual':'total',term=long?'年化':'累计';
+   cards('summary34',[
+     ['J 风控轮动 · '+term,pct(j[gain]),dates[0]+' 至 '+dates.at(-1)],
+     [term+'收益差',pp(j[gain]-refBook[gain]),'相对 '+refName],
+     ['J 最大回撤',pct(j.drawdown),refName+'　'+pct(refBook.drawdown)],
+     ['回撤改善',pp(j.drawdown-refBook.drawdown),'正值表示回撤较浅']
+   ]);
+   el('testRange').textContent=split.selectedOptions[0].text+'　/　'+part.days+' 个收益日';
+   const curves=[...new Set(['J',refKey,'I'])].map(k=>{
+     const path=d.paths[k].slice(start,start+part.days+1);
+     return {name:names[k]||k,type:'line',color:colors[k],showSymbol:false,
+       lineStyle:{width:k==='J'?2.8:1.8,type:k==='I'&&refKey!=='I'?'dashed':'solid'},
+       data:path.map(v=>+((v/path[0]-1)*100).toFixed(3))};
+   });
+   validationChart.setOption({
+     animation:false,legend:{type:'scroll',top:4,left:5,itemWidth:18},
+     tooltip:{trigger:'axis',renderMode:'richText',confine:true,valueFormatter:v=>fmt(v)+'%'},
+     grid:{left:10,right:20,top:48,bottom:10,containLabel:true},
+     xAxis:{type:'category',data:dates,boundaryGap:false,axisLabel:{hideOverlap:true}},
+     yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},series:curves
+   },true);
+   el('testNote').textContent=(report.test?'观察段截至 '+report.boundary+'，之后的收益才计入留出段。':'收益历史未超过 252 日，暂时没有留出段。')+
+     'I 按相同名单固定配重，J 根据市场状态调整仓位。历史分段无法排除当前成分股回填造成的偏差。';
+   table('holdoutTable',['组合','累计','年化','最大回撤'],keys.map(k=>{
+     const v=part.metrics[k];
+     return [names[k]||k,signed(v.total),signed(v.annual),pct(v.drawdown)];
+   }));
+   const full=report.blocks.filter(v=>v.complete);
+   const wins=full.filter(v=>v.returns.J>v.returns[refKey]).length;
+   table('folds',['截止日','天数','J',refName,'收益差'],report.blocks.map(v=>[
+     v.end,v.days+(v.complete?'':'（尾段）'),signed(v.returns.J),signed(v.returns[refKey]),pp(v.returns.J-v.returns[refKey])
+   ]));
+   el('foldNote').textContent=full.length?'J 在 '+full.length+' 个完整区间内跑赢 '+refName+' 共 '+wins+' 次。尾段仅计入整体收益。':'留出段还没有完整的 126 日区间。';
+ }
+ split.onchange=contrast.onchange=renderValidation;
+ renderValidation();
+ const hist=trend.history,risk=trend.risk;
+ draw('exposure',{
+   legend:{left:5,top:4,itemWidth:17},
+   xAxis:{type:'category',data:hist.map(v=>v.executed),axisLabel:{hideOverlap:true}},
+   yAxis:{type:'value',min:0,max:100,axisLabel:{formatter:'{value}%'}},
+   tooltip:{trigger:'axis',renderMode:'richText',confine:true,valueFormatter:v=>fmt(v)+'%'},
+   series:[{name:'J 成交后仓位',type:'bar',barMaxWidth:25,color:'#a9d9d1',data:hist.map(v=>+(100*v.actual).toFixed(3))},
+     {name:'J 目标仓位',type:'line',symbolSize:5,color:colors.J,data:hist.map(v=>+(100*v.target).toFixed(3))}]
+ });
+ el('trendDate').textContent=d.dates.at(-1);
+ el('trendState').textContent=risk.votes+' / 3 项通过　·　预算 '+pct(risk.budget)+'　·　'+risk.candidates+' 只候选中有 '+risk.qualified+' 只符合条件，入选 '+risk.selected+' 只　·　J 目标仓位 '+pct(risk.target);
+ table('voteTable',['判断项','最新值','条件','结果'],[
+   ['基准相对 120 日均线',signed(risk.trend),'高于 0%'],
+   ['候选股站上 60 日均线的比例',pct(risk.breadth),'至少 50%'],
+   ['基准 20 日年化波动率',pct(risk.volatility),'不高于历史 80% 分位 '+pct(risk.ceiling)]
+ ].map((v,i)=>[...v,risk.checks[i]?'通过':'未通过']));
+ table('trendRoster',['代码','行业','综合分','20 日','60 日','120 日','动量分','行业分','核心分','I 权重','J 权重'],
+   trend.picks.map(v=>[v.code,v.industry,points(v.score),signed(v.r20),signed(v.r60),signed(v.r120),points(v.momentum),points(v.sectorScore),points(v.Beta),pct(v.weight),pct(v.scaled)]));
  const resize=()=>plots.forEach(c=>{if(c.getDom().clientWidth)c.resize()});
  for(const button of el('tabs').querySelectorAll('button')){
    button.onclick=()=>{

@@ -215,7 +215,7 @@ class CacheTests(unittest.TestCase):
     def test_low_industry_coverage_never_replaces_good_snapshot(self):
         valid = {f"sh{600000+i}": "行业" for i in range(500)}
         invalid = {k: (v if i < 403 else "") for i, (k, v) in enumerate(valid.items())}
-        with patch.object(feeds, "csi500", side_effect=[valid, invalid]) as api:
+        with patch.object(feeds, "index_members", side_effect=[valid, invalid]) as api:
             self.assertEqual(m.members(self.path, "zz500", False, self.end), valid)
             self.assertEqual(m.members(self.path, "zz500", False, self.end), valid)
             api.assert_called_once()
@@ -260,7 +260,7 @@ class CacheTests(unittest.TestCase):
         self.assertIn("幸存者偏差", html)
         result = json.loads((page.parent / "results.json").read_text(encoding="utf8"))
         self.assertFalse(result["demo"])
-        self.assertEqual(set(result["stats"]), set("BCDEFGH"))
+        self.assertEqual(set(result["stats"]), set("BCDEFGHIJ"))
         self.assertTrue((page.parent / "audit.json").is_file())
         self.assertIn("离线", result["briefing"])
 
