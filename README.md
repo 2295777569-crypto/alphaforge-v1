@@ -1,6 +1,6 @@
 # AlphaForge V3.5 · A 股历史名单与换股回测
 
-[九组策略实测与数据来源](V35_RESULTS.md)　·　[下载源码和 Windows 启动脚本](https://github.com/2295777569-crypto/alphaforge-v1/archive/refs/heads/main.zip)　·　[轮动规则](V34_PROTOCOL.md)　·　[V3.4 四组对照](V34_RESULTS.md)
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V35_REPORT.html)　·　[回测与来源](V35_RESULTS.md)　·　[下载源码和 Windows 启动脚本](https://github.com/2295777569-crypto/alphaforge-v1/archive/refs/heads/main.zip)　·　[轮动规则](V34_PROTOCOL.md)　·　[V3.4 四组对照](V34_RESULTS.md)
 
 如果每次都等基金披露持仓后再更新名单，策略还能赚多少？用 510300 ETF 的 10 份公开报告逐期回放，从 2023 年 10 月 26 日到 2026 年 12 月 14 日，纯 Alpha 组合 C 扣费后年化 **9.37%**，风控轮动 J 年化 **7.36%**，中证 500 价格指数同期年化 **6.47%**。九组均未达到年化 20%。
 
