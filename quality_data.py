@@ -1,0 +1,139 @@
+"""Public quarterly disclosures and margin purchases for the V3.6 experiment."""
+
+import hashlib
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pandas as pd
+import requests
+
+ENDPOINT = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+FINANCE = "RPT_LICO_FN_CPD"
+FLOW = "RPTA_WEB_RZRQ_GGMX"
+FIELDS = {
+    FINANCE: [
+        "REPORTDATE",
+        "SECURITY_CODE",
+        "SECUCODE",
+        "NOTICE_DATE",
+        "UPDATE_DATE",
+        "YSTZ",
+        "SJLTZ",
+        "WEIGHTAVG_ROE",
+    ],
+    FLOW: ["DATE", "SCODE", "SECUCODE", "RZJME10D", "RZMRE10D", "RZCHE10D"],
+}
+
+
+def request(report, day, codes):
+    date, code = FIELDS[report][:2]
+    names = ",".join(f'"{c[2:]}"' for c in codes)
+    params = dict(
+        reportName=report,
+        columns=",".join(FIELDS[report]),
+        filter=f"({date}='{day}')({code} in ({names}))",
+        pageSize=500,
+    )
+    for attempt in range(3):
+        try:
+            response = requests.get(ENDPOINT, params=params, timeout=20)
+            response.raise_for_status()
+            result = response.json().get("result")
+            if (
+                not result
+                or not result.get("data")
+                or result.get("count") != len(result["data"])
+            ):
+                raise ValueError(f"{report} {day} 返回为空或截断")
+            return result["data"]
+        except (requests.RequestException, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
+
+
+def normalize(report, day, codes, records):
+    fields = FIELDS[report]
+    df = pd.DataFrame(records)
+    if (
+        df.empty
+        or not set(fields).issubset(df)
+        or not df[fields[0]].str[:10].eq(day).all()
+    ):
+        raise ValueError(f"{report} {day} 日期或字段异常")
+    ticker = df.SECUCODE.str.lower()
+    df["code"] = ticker.str[-2:] + ticker.str[:6]
+    if (
+        not ticker.str.fullmatch(r"\d{6}\.(sh|sz|bj)", na=False).all()
+        or not df.code.isin(codes).all()
+        or df.code.duplicated().any()
+        or not df[fields[1]].eq(ticker.str[:6]).all()
+    ):
+        raise ValueError(f"{report} {day} 证券代码异常或重复")
+    for key in fields[-3:]:
+        df[key] = pd.to_numeric(df[key], errors="raise")
+        if np.isinf(df[key]).any():
+            raise ValueError(f"{key} 数值异常")
+    df["asof"] = pd.Timestamp(day)
+    if report == FINANCE:
+        dates = df[["NOTICE_DATE", "UPDATE_DATE"]].apply(pd.to_datetime)
+        if dates.isna().any().any() or (dates.NOTICE_DATE < df["asof"]).any():
+            raise ValueError(f"{day} 财报披露日期异常")
+        # Never use revised numbers on the original notice date. Apply the same
+        # one-year embargo to recent reports even if they have not been updated.
+        df["release"] = dates.NOTICE_DATE + pd.DateOffset(years=1)
+        df["release"] = df["release"].where(
+            df.release >= dates.UPDATE_DATE, dates.UPDATE_DATE
+        )
+        df["roe"] = df.WEIGHTAVG_ROE * 4 / pd.Timestamp(day).quarter
+        return df[["code", "asof", "release", "YSTZ", "SJLTZ", "roe"]]
+    if (df[["RZMRE10D", "RZCHE10D"]] < 0).any().any():
+        raise ValueError("融资成交额不能为负")
+    total = df.RZMRE10D + df.RZCHE10D
+    if (df.RZMRE10D - df.RZCHE10D - df.RZJME10D).abs().gt(1).any():
+        raise ValueError("融资净买入与买入、偿还金额不符")
+    df["flow"] = df.RZJME10D / total.where(total > 0)
+    return df[["code", "asof", "flow"]]
+
+
+def load(root, pool, dates, positions, offline=False, force=False):
+    codes = sorted(pool)
+    tag = hashlib.sha256(" ".join(codes).encode()).hexdigest()[:16]
+    folder = root / tag
+    folder.mkdir(exist_ok=True, parents=True)
+    # At most 600 days old and at least one year since initial publication.
+    quarters = pd.date_range(
+        dates[positions[0]] - pd.DateOffset(days=600),
+        dates[-1] - pd.DateOffset(years=1),
+        freq=pd.offsets.QuarterEnd(),
+    )
+    flow_dates = dates[np.asarray(positions) - 2]
+    jobs = [(FINANCE, d) for d in quarters] + [(FLOW, d) for d in flow_dates]
+
+    def one(job):
+        report, stamp = job
+        day = str(stamp.date())
+        path = folder / f"{report}-{day}.json"
+        cached = path.exists() and (offline or not force)
+        if cached:
+            records = json.loads(path.read_text(encoding="utf8"))
+        else:
+            if offline:
+                raise ValueError(f"缺少财报或融资缓存 {path}，请先联网运行")
+            records = []
+            for i in range(0, len(codes), 250):
+                records.extend(request(report, day, codes[i : i + 250]))
+        frame = normalize(report, day, codes, records)
+        if not cached:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(records, ensure_ascii=False), encoding="utf8")
+            tmp.replace(path)
+        return frame
+
+    with ThreadPoolExecutor(3) as executor:
+        frames = list(executor.map(one, jobs))
+    financials = pd.concat(frames[: len(quarters)], ignore_index=True)
+    flows = pd.concat(frames[len(quarters) :], ignore_index=True)
+    return financials, flows

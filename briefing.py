@@ -93,6 +93,31 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("quality"):
+        q = d["quality"]["latest"]
+        lines.extend(
+            [
+                "",
+                "## 财报与融资验证",
+                "",
+                "K 加入成长和盈利质量，L 加入融资强度，M 按市场宽度调整持股数。"
+                "财报至少滞后一年，融资数据只反映融资交易。",
+                "",
+                "| 组合 | 全期年化 | 最大回撤 | 留出年化 |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for key in ("C", "K", "L", "M"):
+            row = d["stats"][key]
+            holdout = test["metrics"][key]["annual"] if test else None
+            lines.append(
+                f"| {key} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(holdout)} |"
+            )
+        lines += [
+            "",
+            f"最新候选 {q['candidates']} 只，财务覆盖 {pct(q['financial'])}，融资覆盖 {pct(q['margin'])}。"
+            f"融资截至 {q['flowDay']}。M 目标 {q['selected']} 只，目标仓位 {pct(q['target'])}，未实际执行。",
+        ]
     if d.get("timeline"):
         hist = d["timeline"]
         lines.extend(
