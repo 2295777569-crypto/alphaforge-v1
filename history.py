@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from market_sources import INDEX, PRICES
+from market_sources import INDEX, LARGE_INDEX, PRICES
 
 BUILTIN = Path(__file__).resolve().parent / "data" / "history"
 
@@ -53,7 +53,10 @@ def timeline(folder, dates):
         if (
             len(codes) != len(set(codes))
             or len(codes) < 30
-            or any(not re.fullmatch(r"(sh|sz|bj)\d{6}", c) or c == INDEX for c in codes)
+            or any(
+                not re.fullmatch(r"(sh|sz|bj)\d{6}", c) or c in (INDEX, LARGE_INDEX)
+                for c in codes
+            )
         ):
             raise ValueError("历史成分表代码重复、格式错误或不足 30 只")
         rows.append(dict.fromkeys(codes, True))

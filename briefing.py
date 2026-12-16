@@ -93,6 +93,34 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("style"):
+        st = d["style"]
+        events = [e for e in st["events"] if e["book"] == "P"]
+        latest = st["latest"]
+        lines += [
+            "",
+            "## 市值风格与移动止损",
+            "",
+            f"最新风格为{latest['mode']}，市值截至 {latest['capDay']}，覆盖 {pct(latest['coverage'])}。"
+            f"中证 500 相对沪深 300 的 20、60 日收益差分别为 {100*latest['short']:.2f} 和 {100*latest['long']:.2f} 个百分点。",
+            "",
+            "| 组合 | 年化 | 最大回撤 | 留出年化 |",
+            "|---|---:|---:|---:|",
+        ]
+        for k, label in zip(
+            "LNOPQ",
+            ["融资增强", "小盘倾向", "风格切换", "移动止损", "L 加止损（探索）"],
+        ):
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} |"
+            )
+        lines += [
+            "",
+            f"P 组全期触发 {len(events)} 次止损，已卖出 {sum(e['status']=='已卖出' for e in events)} 次，"
+            f"其中有延迟记录的触发共 {sum(e['delays']>0 for e in events)} 次。止损按次日或此后可卖日收盘模拟。",
+        ]
     if d.get("quality"):
         q = d["quality"]["latest"]
         lines.extend(
