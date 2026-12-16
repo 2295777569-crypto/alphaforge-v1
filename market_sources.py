@@ -12,6 +12,7 @@ import pandas as pd
 import requests
 
 INDEX = "sh000905"
+LARGE_INDEX = "sh000300"
 PRICES = ["open", "high", "low", "close"]
 FIELDS = PRICES + ["volume"]
 PROVIDERS = {"sina": "新浪财经", "akshare": "AKShare / 腾讯", "baostock": "BaoStock"}
@@ -124,7 +125,7 @@ def sina(code, end, count):
         f"CN_MarketData.getKLineData?symbol={code}&scale=240&ma=no&datalen={count}"
     )
     d = bars(pd.DataFrame(json.loads(get(url)))).loc[:end]
-    if code == INDEX:
+    if code in (INDEX, LARGE_INDEX):
         return d
     payload = assigned_json(
         get(f"https://finance.sina.com.cn/realstock/company/{code}/qfq.js")
@@ -152,7 +153,7 @@ def akshare(code, end, count):
         end_date=end.strftime("%Y%m%d"),
     )
     # Pinned AKShare version already converts Tencent volume to shares.
-    if code == INDEX:
+    if code in (INDEX, LARGE_INDEX):
         api = getattr(ak, "index_zh_daily_tx", None) or ak.stock_zh_index_daily_tx
         data = api(**args)
     else:
@@ -178,7 +179,7 @@ def baostock(code, end, count):
         start_date=(end - dt.timedelta(days=2 * count + 15)).isoformat(),
         end_date=end.isoformat(),
         frequency="d",
-        adjustflag="3" if code == INDEX else "2",
+        adjustflag="3" if code in (INDEX, LARGE_INDEX) else "2",
     )
     return bars(bao_rows(query)).loc[:end].tail(count)
 

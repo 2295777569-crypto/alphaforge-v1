@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 import quality
+import style
 from costs import fee_of
 from diagnostics import (
     adaptive_frame,
@@ -118,13 +119,31 @@ def stats(nav, bench):
     )
 
 
-def stress(p, plans, start, cash0, extra_bps):
+def stop_day(p, i, plan, held, cash, stops, extra_bps=0):
+    cash, fees, turn, blocked = stops.before_trade(p, i, held, cash, extra_bps)
+    if plan is not None:
+        if blocked:
+            plan = plan.drop(index=list(blocked), errors="ignore")
+        cash, paid, turnover = execute(p, i, plan, held, cash, extra_bps)
+        fees += paid
+        turn += turnover
+    stops.observe(p, i, held)
+    return cash, fees, turn
+
+
+def stress(p, plans, start, cash0, extra_bps, bands=None):
     """Re-execute identical signals, recomputing affordability, lots and fees."""
     held, cash, fees = {}, cash0, 0.0
     nav = [1.0]
+    stops = style.Stops(bands) if bands is not None else None
     for i in range(start + 1, len(p["close"])):
         cash = settle(p, i, held, cash)
-        if i - 1 in plans:
+        if stops is not None:
+            cash, paid, _ = stop_day(
+                p, i, plans.get(i - 1), held, cash, stops, extra_bps
+            )
+            fees += paid
+        elif i - 1 in plans:
             cash, paid, _ = execute(p, i, plans[i - 1], held, cash, extra_bps)
             fees += paid
         px = p["close"].iloc[i]
@@ -197,6 +216,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         else {}
     )
     extra = ("K", "L", "M") if enhanced else ()
+    styled = enhanced and "style" in p
+    stop_books = {}
+    if styled:
+        extra += ("N", "O", "P", "Q")
+        bands = style.thresholds(p["ret"])
+        stop_books = {key: style.Stops(bands) for key in ("P", "Q")}
     for name in [*V3["portfolios"], "I", "J", *extra]:
         if name in extra:
             plans = {t: pair[0][name] for t, pair in experiments.items()}
@@ -239,7 +264,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 attribution[2] += (after - before) / cash0
             else:
                 cash = settle(p, i, held, cash)
-            if i - 1 in signals:
+            if name in stop_books:
+                cash, cost, change = stop_day(
+                    p, i, plans.get(i - 1), held, cash, stop_books[name]
+                )
+                fees += cost
+                turn += change
+            elif i - 1 in signals:
                 plan = plans[i - 1]
                 if name == "E":
                     old, previous_cash = held.copy(), cash
@@ -254,6 +285,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             value = cash + sum(px[k] * n for k, n in held.items())
             if not np.isfinite(value):
                 raise ValueError(f"持仓缺价 {dates[i]}，请补全停牌估值或退市结算")
+            if name == "P" and i - 1 in plans:
+                experiments[i - 1][1]["style"].update(
+                    executed=str(dates[i].date()), actual=float(1 - cash / value)
+                )
             if name == "M" and i - 1 in plans:
                 experiments[i - 1][1].update(
                     executed=str(dates[i].date()),
@@ -309,7 +344,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 )
             ]
             stress_cases[name].extend(
-                stress(p, plans, start, cash0, bps) for bps in (5, 10, 20)
+                stress(
+                    p, plans, start, cash0, bps, bands if name in stop_books else None
+                )
+                for bps in (5, 10, 20)
             )
         if name == "E":
             last_held = held.copy()
@@ -374,17 +412,27 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fee_of(abs(shares) * prices[s], "buy" if shares > 0 else "sell"),
                 ]
             )
+    extensions = {}
+    if styled:
+        newest = style.tilt(
+            p, len(dates) - 1, quality.score(p, len(dates) - 1, frame)[0]
+        )
+        extensions["style"] = style.report(
+            newest,
+            [v[1].pop("style") for v in experiments.values()],
+            [
+                dict(book=k, **event)
+                for k, b in stop_books.items()
+                for event in b.events
+            ],
+        )
+    if enhanced:
+        extensions["quality"] = quality.latest_report(
+            p, frame, [v[1] for v in experiments.values()]
+        )
     return dict(
         target=target,
-        **(
-            {
-                "quality": quality.latest_report(
-                    p, frame, [v[1] for v in experiments.values()]
-                )
-            }
-            if enhanced
-            else {}
-        ),
+        **extensions,
         validation=validation_report(paths),
         trend=dict(
             risk=trend_risk,
@@ -513,6 +561,29 @@ def write_report(result, out, refresh_demo=False):
         pd.DataFrame(result["quality"]["history"]).to_csv(
             out / "quality.csv", index=False, encoding="utf-8-sig"
         )
+    if "style" in result:
+        pd.DataFrame(result["style"]["history"]).to_csv(
+            out / "style.csv", index=False, encoding="utf-8-sig"
+        )
+        pd.DataFrame(
+            result["style"]["events"],
+            columns=[
+                "book",
+                "code",
+                "sellCode",
+                "shares",
+                "signal",
+                "peak",
+                "close",
+                "band",
+                "drop",
+                "delays",
+                "status",
+                "executed",
+                "price",
+                "fee",
+            ],
+        ).to_csv(out / "stops.csv", index=False, encoding="utf-8-sig")
     blocks = result["validation"]["blocks"]
     pd.DataFrame(
         [

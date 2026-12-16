@@ -1,4 +1,4 @@
-"""V3.6 daily update and research. Never load V1 pickle files or account state."""
+"""V3.7 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -33,6 +33,8 @@ SCOPE = {
     "history": "510300 ETF 披露滚动名单",
     "quality": "510300 ETF 滚动名单 · 财报与融资验证",
     "quality500": "510500 ETF 年报固定名单 · 财报与融资验证",
+    "style": "510300 ETF 滚动名单 · 市值风格与止损",
+    "style500": "510500 ETF 固定名单 · 市值风格与止损",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -322,14 +324,19 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     folder = ROOT / "data" / "market" / provider
-    out = ROOT / "output" / "v36" / provider / scope
+    out = ROOT / "output" / "v37" / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
-    enhanced = scope in ("quality", "quality500")
+    styled = scope in ("style", "style500")
+    enhanced = styled or scope in ("quality", "quality500")
     if history_dir:
         label = (
             PROVIDERS[provider]
             + " · 自备历史名单"
-            + (" · 财报与融资验证" if enhanced else "")
+            + (
+                " · 市值风格与止损"
+                if styled
+                else " · 财报与融资验证" if enhanced else ""
+            )
         )
         out = out / "custom"
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
@@ -337,13 +344,17 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
         index, _ = refresh(folder, INDEX, cutoff(now), fetch, force)
         session = index.index[-1].date()
+        if styled:
+            large, _ = refresh(folder, sources.LARGE_INDEX, session, fetch, force)
+            if not large.index.equals(index.index):
+                raise ValueError("沪深 300 与基准日期不一致，请全量刷新")
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
             raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
         timeline = None
         if scope == "history" or enhanced:
             default_dir = (
                 history.BUILTIN.with_name("history500")
-                if scope == "quality500"
+                if scope in ("quality500", "style500")
                 else history.BUILTIN
             )
             timeline = history.timeline(history_dir or default_dir, index.index)
@@ -370,6 +381,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             signal_positions(index.index, STEP),
             offline,
             force,
+            include_caps=styled,
         )
     print(f"基准截至 {audit['end']}，计算策略及压力测试…", flush=True)
     prepared = prepare(data)
@@ -378,7 +390,9 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     if timeline is not None:
         prepared["swaps"] = history.swap_schedule(timeline[3], prepared["volume"])
     if extra is not None:
-        prepared["quality"] = extra
+        prepared["quality"] = extra[:2]
+    if styled:
+        prepared["style"] = (extra[2], large.close)
     result = run(prepared)
     if extra is not None:
         audit["quality"] = dict(
@@ -386,6 +400,13 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             flows=len(extra[1]),
             signals=result["quality"]["history"],
             latest=result["quality"]["latest"],
+        )
+    if styled:
+        audit["style"] = dict(
+            index=sources.LARGE_INDEX,
+            records=len(extra[2]),
+            signals=result["style"]["history"],
+            latest=result["style"]["latest"],
         )
     excluded = len(pool) - audit["included"]
     lag = (cutoff(now) - session).days
@@ -428,7 +449,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
-        if scope == "quality500":
+        if scope in ("quality500", "style500"):
             note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
@@ -440,6 +461,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         )
     if extra is not None:
         notice += "财报至少延迟一年，融资指标滞后两日，仅反映融资交易。"
+    if styled:
+        notice += "流通市值滞后两日。止损触发后最早次日收盘模拟卖出。"
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -517,7 +540,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.6 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.7 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -530,10 +553,10 @@ def main():
         help="自备历史成分、行业和可选现金结算和换股文件的目录",
     )
     args = cli.parse_args()
-    if args.history_dir and args.scope not in ("history", "quality"):
-        cli.error("--history-dir 仅限 --scope history 或 quality")
+    if args.history_dir and args.scope not in ("history", "quality", "style"):
+        cli.error("--history-dir 仅限 --scope history、quality 或 style")
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.6  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.7  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

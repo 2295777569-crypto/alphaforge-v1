@@ -5,6 +5,8 @@ import json
 import numpy as np
 import pandas as pd
 
+import style
+
 from dual import RISK, portfolio
 from risk_weights import capped_allocation
 
@@ -76,12 +78,17 @@ def plans(p, t, frame):
         ),
     )
     books["M"] = dynamic
+    if "style" in p:
+        added, info["style"] = style.tilt(p, t, f)
+        books.update(added)
+        books["Q"] = books["L"]
     info.update(selected=len(dynamic), target=float(dynamic.weight.sum()))
     return books, info
 
 
 def latest_report(p, frame, history):
     books, info = plans(p, len(p["close"]) - 1, frame)
+    info.pop("style", None)
     selected = books["M"].copy()
     for k in ("asof", "release"):
         selected[k] = selected[k].dt.strftime("%Y-%m-%d")

@@ -12,7 +12,9 @@ import requests
 ENDPOINT = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 FINANCE = "RPT_LICO_FN_CPD"
 FLOW = "RPTA_WEB_RZRQ_GGMX"
+CAP = "RPT_VALUEANALYSIS_DET"
 FIELDS = {
+    CAP: ["TRADE_DATE", "SECURITY_CODE", "SECUCODE", "NOTLIMITED_MARKETCAP_A"],
     FINANCE: [
         "REPORTDATE",
         "SECURITY_CODE",
@@ -72,11 +74,16 @@ def normalize(report, day, codes, records):
         or not df[fields[1]].eq(ticker.str[:6]).all()
     ):
         raise ValueError(f"{report} {day} 证券代码异常或重复")
-    for key in fields[-3:]:
+    for key in fields[3:] if report == CAP else fields[-3:]:
         df[key] = pd.to_numeric(df[key], errors="raise")
         if np.isinf(df[key]).any():
             raise ValueError(f"{key} 数值异常")
     df["asof"] = pd.Timestamp(day)
+    if report == CAP:
+        df["cap"] = df.NOTLIMITED_MARKETCAP_A
+        if df.cap.dropna().le(0).any():
+            raise ValueError("流通市值必须为正")
+        return df[["code", "asof", "cap"]]
     if report == FINANCE:
         dates = df[["NOTICE_DATE", "UPDATE_DATE"]].apply(pd.to_datetime)
         if dates.isna().any().any() or (dates.NOTICE_DATE < df["asof"]).any():
@@ -98,7 +105,7 @@ def normalize(report, day, codes, records):
     return df[["code", "asof", "flow"]]
 
 
-def load(root, pool, dates, positions, offline=False, force=False):
+def load(root, pool, dates, positions, offline=False, force=False, include_caps=False):
     codes = sorted(pool)
     tag = hashlib.sha256(" ".join(codes).encode()).hexdigest()[:16]
     folder = root / tag
@@ -112,6 +119,9 @@ def load(root, pool, dates, positions, offline=False, force=False):
     flow_dates = dates[np.asarray(positions) - 2]
     jobs = [(FINANCE, d) for d in quarters] + [(FLOW, d) for d in flow_dates]
 
+    if include_caps:
+        jobs.extend((CAP, d) for d in flow_dates)
+
     def one(job):
         report, stamp = job
         day = str(stamp.date())
@@ -121,7 +131,7 @@ def load(root, pool, dates, positions, offline=False, force=False):
             records = json.loads(path.read_text(encoding="utf8"))
         else:
             if offline:
-                raise ValueError(f"缺少财报或融资缓存 {path}，请先联网运行")
+                raise ValueError(f"缺少财报、融资或市值缓存 {path}，请先联网运行")
             records = []
             for i in range(0, len(codes), 250):
                 records.extend(request(report, day, codes[i : i + 250]))
@@ -135,5 +145,8 @@ def load(root, pool, dates, positions, offline=False, force=False):
     with ThreadPoolExecutor(3) as executor:
         frames = list(executor.map(one, jobs))
     financials = pd.concat(frames[: len(quarters)], ignore_index=True)
-    flows = pd.concat(frames[len(quarters) :], ignore_index=True)
+    end = len(quarters) + len(flow_dates)
+    flows = pd.concat(frames[len(quarters) : end], ignore_index=True)
+    if include_caps:
+        return financials, flows, pd.concat(frames[end:], ignore_index=True)
     return financials, flows
