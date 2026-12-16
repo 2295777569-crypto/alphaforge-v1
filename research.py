@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import quality
 from costs import fee_of
 from diagnostics import (
     adaptive_frame,
@@ -167,7 +168,7 @@ def read_holdings(path, cash, prices):
 def run(p, baseline=None, *, target=0.20, holdings=None):
     dates = p["close"].index
     start = 300  # 预热后首次在索引 300 的收盘时生成目标。
-    signals = {t: scores(p, t) for t in range(start, len(dates) - 1, STEP)}
+    signals = {t: scores(p, t) for t in quality.signal_positions(dates, STEP)[:-1]}
     ic = matured_ic(p["close"], signals)
     weights = {t: adaptive_weights(ic, t) for t in signals}
     first_active = next((t for t, v in weights.items() if v.nunique() > 1), None)
@@ -189,8 +190,17 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     stress_cases = {}
     rotations = {t: rotation_plan(p, t, frame) for t, frame in signals.items()}
     exposure = []
-    for name in [*V3["portfolios"], "I", "J"]:
-        if name in ("I", "J"):
+    enhanced = "quality" in p
+    experiments = (
+        {t: quality.plans(p, t, frame) for t, frame in signals.items()}
+        if enhanced
+        else {}
+    )
+    extra = ("K", "L", "M") if enhanced else ()
+    for name in [*V3["portfolios"], "I", "J", *extra]:
+        if name in extra:
+            plans = {t: pair[0][name] for t, pair in experiments.items()}
+        elif name in ("I", "J"):
             idx = 0 if name == "I" else 1
             plans = {t: value[idx] for t, value in rotations.items()}
         else:
@@ -244,6 +254,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             value = cash + sum(px[k] * n for k, n in held.items())
             if not np.isfinite(value):
                 raise ValueError(f"持仓缺价 {dates[i]}，请补全停牌估值或退市结算")
+            if name == "M" and i - 1 in plans:
+                experiments[i - 1][1].update(
+                    executed=str(dates[i].date()),
+                    actual=float(1 - cash / value),
+                    holdings=len(held),
+                )
             if name == "J" and i - 1 in plans:
                 exposure.append(
                     dict(
@@ -283,7 +299,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 for code, q in held.items()
                 if p["volume"].iloc[-1][code] == 0
             }
-        if name in ("B", "E", "H", "I", "J"):
+        if name in ("B", "E", "H", "I", "J", *extra) or (enhanced and name == "C"):
             stress_cases[name] = [
                 dict(
                     bps=0,
@@ -360,6 +376,15 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             )
     return dict(
         target=target,
+        **(
+            {
+                "quality": quality.latest_report(
+                    p, frame, [v[1] for v in experiments.values()]
+                )
+            }
+            if enhanced
+            else {}
+        ),
         validation=validation_report(paths),
         trend=dict(
             risk=trend_risk,
@@ -484,6 +509,10 @@ def write_report(result, out, refresh_demo=False):
     )
     history = pd.DataFrame(result["trend"]["history"]).drop(columns=["checks"])
     history.to_csv(out / "exposure.csv", index=False, encoding="utf-8-sig")
+    if "quality" in result:
+        pd.DataFrame(result["quality"]["history"]).to_csv(
+            out / "quality.csv", index=False, encoding="utf-8-sig"
+        )
     blocks = result["validation"]["blocks"]
     pd.DataFrame(
         [

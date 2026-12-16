@@ -1,4 +1,4 @@
-"""V3.5 daily update and research. Never load V1 pickle files or account state."""
+"""V3.6 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -17,6 +17,9 @@ import pandas as pd
 
 import market_sources as sources
 import history
+import quality_data
+from quality import signal_positions
+from dual import STEP
 from market_sources import INDEX, PRICES, FIELDS, PROVIDERS
 from research import ROOT, prepare, run, write_report
 
@@ -28,6 +31,8 @@ SCOPE = {
     "hs300": "沪深 300 当前成分股",
     "etf2023": "510300 ETF 2023 年中报固定名单",
     "history": "510300 ETF 披露滚动名单",
+    "quality": "510300 ETF 滚动名单 · 财报与融资验证",
+    "quality500": "510500 ETF 年报固定名单 · 财报与融资验证",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -99,7 +104,12 @@ def members(folder, scope, offline, session, force=False):
     return pool
 
 
-def validate(d, code, *, partial=False):
+# AN202504181658602166. The delisting session had no price limit.
+# Confirm both observed closes before accepting this one discontinuity.
+REOPEN = pd.Timestamp("2025-04-28")
+
+
+def validate(d, code, *, partial=False, historical=False):
     if (
         d.empty
         or not d.index.is_unique
@@ -123,6 +133,14 @@ def validate(d, code, *, partial=False):
     large = d.close.pct_change(fill_method=None).abs().gt(limit(code) + 0.01)
     if code != INDEX and len(d) < DAYS and not partial:
         large.iloc[:5] = False  # 新股上市前五日可能无涨跌幅限制
+    if historical and code == "sz300630" and REOPEN in d.index:
+        i = d.index.get_loc(REOPEN)
+        if (
+            i > 0
+            and d.index[i - 1] == pd.Timestamp("2025-03-21")
+            and np.allclose(d.close.iloc[i - 1 : i + 1], [2.49, 0.65], atol=0.0001)
+        ):
+            large.loc[REOPEN] = False
     if large.any():
         raise ValueError(f"{large.idxmax().date()} 异常跳价，请核对复权与交易规则")
 
@@ -139,7 +157,7 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
                 parse_dates=["date"],
                 float_precision="round_trip",
             )
-            validate(old, code)
+            validate(old, code, historical=historical)
         except (ValueError, TypeError, KeyError, AttributeError):
             if not force:
                 raise
@@ -159,7 +177,7 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
         n = (end - old.index[-1].date()).days + 8
         if n < DAYS:
             new = fetch(code, end, n)
-            validate(new, code, partial=True)
+            validate(new, code, partial=True, historical=historical)
             overlap = old.index.intersection(new.index)
             if (
                 len(overlap) >= 3
@@ -180,7 +198,7 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
         current = fetch(
             code, end, DAYS + int(end < dt.datetime.now(CHINA).date())
         ).tail(DAYS)
-    validate(current, code)
+    validate(current, code, historical=historical)
     last = current.index[-1].date()
     if code == INDEX:
         if (
@@ -231,6 +249,9 @@ def align(d, bench, code, sector, historical=False):
     d["eligible"] = active & ((~dates.isin(missing)).cumsum() >= 250)
     d["buyable"] = active & (move < bound)
     d["sellable"] = active & (move > -bound)
+    if historical and code == "sz300630":
+        d.loc[dates >= REOPEN, ["eligible", "buyable"]] = False
+        d.loc[dates == REOPEN, "sellable"] = active.loc[dates == REOPEN]
     return d.reset_index(), missing.strftime("%Y-%m-%d").tolist()
 
 
@@ -301,10 +322,15 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     folder = ROOT / "data" / "market" / provider
-    out = ROOT / "output" / "v35" / provider / scope
+    out = ROOT / "output" / "v36" / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
+    enhanced = scope in ("quality", "quality500")
     if history_dir:
-        label = PROVIDERS[provider] + " · 自备历史名单"
+        label = (
+            PROVIDERS[provider]
+            + " · 自备历史名单"
+            + (" · 财报与融资验证" if enhanced else "")
+        )
         out = out / "custom"
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
     now = dt.datetime.now(CHINA)
@@ -314,8 +340,13 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
             raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
         timeline = None
-        if scope == "history":
-            timeline = history.timeline(history_dir or history.BUILTIN, index.index)
+        if scope == "history" or enhanced:
+            default_dir = (
+                history.BUILTIN.with_name("history500")
+                if scope == "quality500"
+                else history.BUILTIN
+            )
+            timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
         else:
             pool = members(folder, scope, offline, session, force)
@@ -329,13 +360,33 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             scope + "-audit.json",
             timeline,
         )
-    print(f"基准截至 {audit['end']}，计算 B 至 J 九组策略及压力测试…", flush=True)
+    extra = None
+    if enhanced:
+        print("读取东方财富业绩报表和融资交易明细…", flush=True)
+        extra = quality_data.load(
+            folder.parent / "quality",
+            pool,
+            index.index,
+            signal_positions(index.index, STEP),
+            offline,
+            force,
+        )
+    print(f"基准截至 {audit['end']}，计算策略及压力测试…", flush=True)
     prepared = prepare(data)
     rows = len(data)
     del data
     if timeline is not None:
         prepared["swaps"] = history.swap_schedule(timeline[3], prepared["volume"])
+    if extra is not None:
+        prepared["quality"] = extra
     result = run(prepared)
+    if extra is not None:
+        audit["quality"] = dict(
+            reports=len(extra[0]),
+            flows=len(extra[1]),
+            signals=result["quality"]["history"],
+            latest=result["quality"]["latest"],
+        )
     excluded = len(pool) - audit["included"]
     lag = (cutoff(now) - session).days
     stale = f"基准比日历截止日早 {lag} 天，请核对休市或数据延迟。" if lag > 0 else ""
@@ -377,6 +428,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
+        if scope == "quality500":
+            note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -385,6 +438,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             coverage=float(coverage.min()),
             note=note,
         )
+    if extra is not None:
+        notice += "财报至少延迟一年，融资指标滞后两日，仅反映融资交易。"
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -462,7 +517,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.5 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.6 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -475,10 +530,10 @@ def main():
         help="自备历史成分、行业和可选现金结算和换股文件的目录",
     )
     args = cli.parse_args()
-    if args.history_dir and args.scope != "history":
-        cli.error("--history-dir 仅限 --scope history")
+    if args.history_dir and args.scope not in ("history", "quality"):
+        cli.error("--history-dir 仅限 --scope history 或 quality")
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.5  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.6  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [
