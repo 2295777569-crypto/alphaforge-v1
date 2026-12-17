@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import defense
 import quality
 import outlook
 import style
@@ -46,7 +47,7 @@ def settle(p, i, held, cash, loadings=None):
     return cash
 
 
-def execute(p, i, plan, held, cash, extra_bps=0):
+def execute(p, i, plan, held, cash, extra_bps=0, *, trim=False):
     """T+1 close. Sell first; locked inventory uses both cash and exposure headroom."""
 
     def charge(amount, side):
@@ -57,8 +58,11 @@ def execute(p, i, plan, held, cash, extra_bps=0):
     if prices.reindex(held).isna().any():
         raise ValueError(f"持仓缺价，停止回测 {prices.name}")
     equity = cash + sum(prices[s] * q for s, q in held.items())
+    # A proportional trim reconstructs shares from weights. Do not round
+    # 599.9999999999999 down an extra lot, or change legacy order sizing.
+    epsilon = 1e-9 if trim else 0.0
     target = {
-        s: int(equity * w / prices[s] // 100) * 100
+        s: int((equity * w / prices[s] + epsilon) // 100) * 100
         for s, w in plan.weight.items()
         if pd.notna(prices[s])
     }
@@ -120,31 +124,46 @@ def stats(nav, bench):
     )
 
 
-def stop_day(p, i, plan, held, cash, stops, extra_bps=0):
+def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
     if isinstance(plan, outlook.Buffered):
         # Use yesterday's actual inventory before today's swaps or stop fills.
         plan = plan.select(stops.previous, stops.pending)
     cash, fees, turn, blocked = stops.before_trade(p, i, held, cash, extra_bps)
+    if signal is not None:
+        plan = defense.target(plan, signal, held, p["close"].iloc[i], cash)
     if plan is not None:
         if blocked:
             plan = plan.drop(index=list(blocked), errors="ignore")
-        cash, paid, turnover = execute(p, i, plan, held, cash, extra_bps)
+        cash, paid, turnover = execute(
+            p,
+            i,
+            plan,
+            held,
+            cash,
+            extra_bps,
+            trim=signal is not None and signal["action"] == "减仓",
+        )
         fees += paid
         turn += turnover
     stops.observe(p, i, held)
     return cash, fees, turn
 
 
-def stress(p, plans, start, cash0, extra_bps, bands=None):
+def stress(p, plans, start, cash0, extra_bps, bands=None, controller=None):
     """Re-execute identical signals, recomputing affordability, lots and fees."""
+    if controller and bands is None:
+        raise ValueError("防御回放需要单股止损阈值")
     held, cash, fees = {}, cash0, 0.0
     nav = [1.0]
     stops = style.Stops(bands) if bands is not None else None
     for i in range(start + 1, len(p["close"])):
         cash = settle(p, i, held, cash)
         if stops is not None:
+            signal = (
+                controller.signal(i - 1, nav, i - 1 in plans) if controller else None
+            )
             cash, paid, _ = stop_day(
-                p, i, plans.get(i - 1), held, cash, stops, extra_bps
+                p, i, plans.get(i - 1), held, cash, stops, extra_bps, signal
             )
             fees += paid
         elif i - 1 in plans:
@@ -154,6 +173,8 @@ def stress(p, plans, start, cash0, extra_bps, bands=None):
         value = cash + sum(px[k] * n for k, n in held.items())
         if not np.isfinite(value):
             raise ValueError(f"压力测试持仓缺价 {px.name}")
+        if controller:
+            controller.observe(signal, px.name, cash, value)
         nav.append(value / cash0)
     nav = np.array(nav)
     return dict(
@@ -222,6 +243,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     extra = ("K", "L", "M") if enhanced else ()
     styled = enhanced and "style" in p
     stop_books = {}
+    if p.get("defense") and not (styled and "guidance" in p):
+        raise ValueError("防御回放需要完整的 T 组数据")
+    states = defense.environments(p, start) if p.get("defense") else None
+    protection = {}
+    reference_exposure = []
     if styled:
         extra += ("N", "O", "P", "Q")
         bands = style.thresholds(p["ret"])
@@ -229,10 +255,17 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         if "guidance" in p:
             extra += ("R", "S", "T")
             stopped += ("R", "S", "T")
+            if states:
+                extra += defense.BOOKS
+                stopped += defense.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
+        controller = defense.Controller(name, states) if name in defense.BOOKS else None
         if name in extra:
-            plans = {t: pair[0][name] for t, pair in experiments.items()}
+            plans = {
+                t: pair[0]["T" if controller else name]
+                for t, pair in experiments.items()
+            }
         elif name in ("I", "J"):
             idx = 0 if name == "I" else 1
             plans = {t: value[idx] for t, value in rotations.items()}
@@ -273,8 +306,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             else:
                 cash = settle(p, i, held, cash)
             if name in stop_books:
+                signal = (
+                    controller.signal(i - 1, nav, i - 1 in plans)
+                    if controller
+                    else None
+                )
                 cash, cost, change = stop_day(
-                    p, i, plans.get(i - 1), held, cash, stop_books[name]
+                    p, i, plans.get(i - 1), held, cash, stop_books[name], signal=signal
                 )
                 fees += cost
                 turn += change
@@ -293,6 +331,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             value = cash + sum(px[k] * n for k, n in held.items())
             if not np.isfinite(value):
                 raise ValueError(f"持仓缺价 {dates[i]}，请补全停牌估值或退市结算")
+            if controller:
+                controller.observe(signal, dates[i], cash, value)
+            elif states and name == "T":
+                reference_exposure.append(float(1 - cash / value))
             if name == "P" and i - 1 in plans:
                 experiments[i - 1][1]["style"].update(
                     executed=str(dates[i].date()), actual=float(1 - cash / value)
@@ -321,6 +363,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             ):
                 alerts.append(str(dates[i].date()))
             nav.append(point)
+        if controller:
+            protection[name] = controller.report(
+                len(dates) - 1, nav, (len(nav) - 1) % STEP == 0
+            )
         series = paths[name] = pd.Series(nav, index=bench.index)
         regimes = p["timing"].votes.shift(1).reindex(series.index)
         daily = series.pct_change()
@@ -353,7 +399,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             ]
             stress_cases[name].extend(
                 stress(
-                    p, plans, start, cash0, bps, bands if name in stop_books else None
+                    p,
+                    plans,
+                    start,
+                    cash0,
+                    bps,
+                    bands if name in stop_books else None,
+                    defense.Controller(name, states) if controller else None,
                 )
                 for bps in (5, 10, 20)
             )
@@ -421,6 +473,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if protection:
+        extensions["defense"] = dict(
+            books=protection, referenceAverage=float(np.mean(reference_exposure))
+        )
     if styled:
         final_scores = quality.score(p, len(dates) - 1, frame)[0]
         newest = style.tilt(p, len(dates) - 1, final_scores)
@@ -573,6 +629,14 @@ def write_report(result, out, refresh_demo=False):
         pd.DataFrame(result["quality"]["history"]).to_csv(
             out / "quality.csv", index=False, encoding="utf-8-sig"
         )
+    if "defense" in result:
+        pd.DataFrame(
+            [
+                row
+                for book in result["defense"]["books"].values()
+                for row in book["history"]
+            ]
+        ).to_csv(out / "defense.csv", index=False, encoding="utf-8-sig")
     if "outlook" in result:
         pd.DataFrame(result["outlook"]["history"]).to_csv(
             out / "outlook.csv", index=False, encoding="utf-8-sig"
