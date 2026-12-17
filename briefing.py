@@ -93,6 +93,28 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("defense"):
+        books = d["defense"]["books"]
+        z = books["W"]["latest"]
+        lines += [
+            "",
+            "## 组合防御与动态仓位",
+            "",
+            f"{z['signal']} 收盘通过 {z['votes']} / 3 项条件。站上均线的比例为 {pct(z['breadth'])}，年化波动率 {pct(z['volatility'])}。新信号尚未执行。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 平均仓位 | 当前仓位 | 次日预算 | 计划动作 |",
+            "|---|---:|---:|---:|---:|---:|---|",
+        ]
+        for k, label in zip("UVW", ["二档防御", "四档仓位", "回撤控制"]):
+            row = d["stats"][k]
+            v = books[k]["latest"]
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(books[k]['average'])} | {pct(v['before'])} | {pct(v['budget'])} | {v['action']} |"
+            )
+        lines += [
+            "",
+            f"W 组近 120 个净值点的回撤为 {pct(z['drawdown'])}。仓位上限不保证实际损失可控。",
+        ]
     if d.get("outlook"):
         z = d["outlook"]["latest"]
         lines += [

@@ -1,4 +1,26 @@
-# AlphaForge V3.8 · 行业景气、业绩预告与换手控制
+# AlphaForge V3.9 · 组合防御与动态仓位
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V39_REPORT.html)　·　[回测结果与风险](V39_RESULTS.md)　·　[实验规则](V39_PROTOCOL.md)
+
+**510500 固定样本中，U 组最大回撤从 T 组的 21.47% 降至 9.93%，全期年化从 20.68% 降至 15.90%。** 在 510300 长周期样本中，回撤最小的 W 组也曾下跌 25.25%。本次未能同时实现年化 20% 与最大回撤不超过 15%。默认 E 组保持原样，防御组合只用于研究。
+
+### 如何查看 V3.9
+
+下载离线报告，用浏览器打开即可切换四个样本的累计收益、全期回撤和滚动回撤。重新拉取行情可双击 `AlphaForge.cmd`，或使用以下命令。
+
+| 股票池 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 14 → 1 | `python market.py --scope defense` |
+| 510500 固定 | 2 → 15 → 1 | `python market.py --scope defense500` |
+| 510300 长周期 | 2 → 16 → 1 | `python market.py --scope defense-cycle` |
+
+新报告位于 `output/v39/sina/<范围>/`。首次运行需联网，有完整的 V3.8 行情、财报、融资、市值和预告缓存时可加 `--offline`。打开 `index.html` 的“组合防御”页，选择 U、V 或 W，查看前一日仓位预算与次日模拟成交后的实际仓位。逐日明细见 `defense.csv`，最新未执行信号见 `audit.json` 和研究日报。
+
+U 组在市场转弱时降低仓位。V 组根据指数趋势、股票池广度和波动率设四档仓位。W 组再用最近 120 个净值点的回撤限制预算。每 20 个交易日调仓，两次调仓之间只减不加。停牌、跌停和价格跳空会影响实际损失。历史回测不代表未来收益。
+
+![V3.9 固定样本全期回撤对照](assets/v39-preview.png)
+
+## V3.8 · 行业景气、业绩预告与换手控制
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V38_REPORT.html)　·　[分年回测与风险](V38_RESULTS.md)　·　[实验规则](V38_PROTOCOL.md)
 
@@ -107,7 +129,7 @@ python market.py --scope sample --provider baostock
 python market.py --scope sample --provider sina --offline
 ```
 
-运行 `python tests/test_outlook.py` 验证预告时点、行业景气、持仓保留和长周期。运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
+运行 `python tests/test_defense.py` 验证市场条件、回撤分档、次日减仓和费用回放。运行 `python tests/test_outlook.py` 验证预告时点、行业景气、持仓保留和长周期。运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
 
 ## V3.2 · 离线合成示例和自备行情
 

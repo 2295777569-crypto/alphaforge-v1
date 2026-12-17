@@ -1,4 +1,4 @@
-"""V3.8 daily update and research. Never load V1 pickle files or account state."""
+"""V3.9 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -40,6 +40,9 @@ SCOPE = {
     "outlook": "510300 ETF 滚动名单 · 景气与换手",
     "outlook500": "510500 ETF 固定名单 · 景气与换手",
     "cycle": "510300 ETF 长周期 · 景气与换手",
+    "defense": "510300 ETF 滚动名单 · 组合防御",
+    "defense500": "510500 ETF 固定名单 · 组合防御",
+    "defense-cycle": "510300 ETF 长周期 · 组合防御",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -365,32 +368,31 @@ def download(
 
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
-    expanded = scope in ("outlook", "outlook500", "cycle")
-    days = CYCLE_DAYS if scope == "cycle" else DAYS
+    defensive = scope in ("defense", "defense500", "defense-cycle")
+    long_window = scope in ("cycle", "defense-cycle")
+    expanded = defensive or scope in ("outlook", "outlook500", "cycle")
+    days = CYCLE_DAYS if long_window else DAYS
     folder = (
-        ROOT
-        / "data"
-        / "market"
-        / (provider + "-long" if scope == "cycle" else provider)
+        ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    out = ROOT / "output" / ("v38" if expanded else "v37") / provider / scope
+    out = (
+        ROOT
+        / "output"
+        / ("v39" if defensive else "v38" if expanded else "v37")
+        / provider
+        / scope
+    )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
     enhanced = styled or scope in ("quality", "quality500")
     if history_dir:
-        label = (
-            PROVIDERS[provider]
-            + " · 自备历史名单"
-            + (
-                " · 景气与换手"
-                if expanded
-                else (
-                    " · 市值风格与止损"
-                    if styled
-                    else " · 财报与融资验证" if enhanced else ""
-                )
-            )
-        )
+        suffix = {
+            "quality": " · 财报与融资验证",
+            "style": " · 市值风格与止损",
+            "outlook": " · 景气与换手",
+            "defense": " · 组合防御",
+        }
+        label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
     now = dt.datetime.now(CHINA)
@@ -409,10 +411,10 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         if scope == "history" or enhanced:
             default_dir = (
                 history.BUILTIN.with_name("history500")
-                if scope in ("quality500", "style500", "outlook500")
+                if scope in ("quality500", "style500", "outlook500", "defense500")
                 else history.BUILTIN
             )
-            if scope == "cycle":
+            if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
@@ -460,7 +462,13 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             offline,
             force,
         )
+    if defensive:
+        prepared["defense"] = True
     result = run(prepared)
+    if defensive:
+        audit["defense"] = {
+            k: v["latest"] for k, v in result["defense"]["books"].items()
+        }
     if expanded:
         audit["outlook"] = dict(
             source=guidance.REPORT,
@@ -523,9 +531,9 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
-        if scope in ("quality500", "style500", "outlook500"):
+        if scope in ("quality500", "style500", "outlook500", "defense500"):
             note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
-        if scope == "cycle":
+        if long_window:
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
@@ -541,6 +549,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         notice += "流通市值滞后两日。止损触发后最早次日收盘模拟卖出。"
     if expanded:
         notice += "公司业绩预告同比变化可能跨报告期，缺失按中性处理。"
+    if defensive:
+        notice += "防御仓位按前一日信号调整，实际回撤可能超过触发阈值。"
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -618,7 +628,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.8 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.9 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -636,10 +646,13 @@ def main():
         "quality",
         "style",
         "outlook",
+        "defense",
     ):
-        cli.error("--history-dir 仅限 --scope history、quality、style 或 outlook")
+        cli.error(
+            "--history-dir 仅限 --scope history、quality、style、outlook 或 defense"
+        )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.8  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.9  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [
