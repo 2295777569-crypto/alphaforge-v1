@@ -1,4 +1,27 @@
-# AlphaForge V3.9 · 组合防御与动态仓位
+# AlphaForge V4.0 · 动态因子与 Alpha / Beta 双组合
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V40_REPORT.html)　·　[五个股票池及冻结检验结果](V40_RESULTS.md)　·　[实验规则](V40_PROTOCOL.md)
+
+**冻结学习权重后，四组在新股票池中的年化收益均为负。** 500 个收益日内，Z 组年化 −5.56%，最大回撤 38.32%，同期中证 500 年化 4.43%。这轮新规则没有通过年化 20% 和最大回撤不超过 15% 的检验。默认 E 组保持原样。
+
+### 如何使用 V4.0
+
+下载上方 HTML 报告，在浏览器打开，切换冻结检验和滚动研究，查看收益、回撤、分年表现与额外费用影响。要生成包含明细的完整报告，可双击 `AlphaForge.cmd` 或使用命令行。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 17 → 1 | `python market.py --scope mix` |
+| 510500 固定 | 2 → 18 → 1 | `python market.py --scope mix500` |
+| 510300 长周期 | 2 → 19 → 1 | `python market.py --scope mix-cycle` |
+| 512100 独立股票池与冻结检验 | 2 → 20 → 1 | `python market.py --scope mix-test` |
+
+初次拉取需要网络。完整缓存可加 `--offline` 回放。新报告位于 `output/v40/sina/<范围>/`。打开 `index.html` 的“动态双组合”页可查看因子权重、Z 组名额与候选股。选择历史信号日可核对当时的市场条件。调仓记录在 `allocation.csv`，冻结检验另有 `frozen.csv` 和 `frozen_nav.csv`。
+
+H 沿用原有动态权重。X 增加近期表现与方向一致性，Y 叠加风格倾斜，Z 在 4、8 和 16 个 Alpha 名额间切换，剩余名额分给 Beta 核心组合。各组沿用 H 的交易约束，未叠加 V3.9 的降仓与止损。历史样本和日期有重叠，回测不代表未来收益。
+
+![独立股票池冻结检验的四组回撤](assets/v40-preview.png)
+
+## V3.9 · 组合防御与动态仓位
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V39_REPORT.html)　·　[回测结果与风险](V39_RESULTS.md)　·　[实验规则](V39_PROTOCOL.md)
 
@@ -129,7 +152,7 @@ python market.py --scope sample --provider baostock
 python market.py --scope sample --provider sina --offline
 ```
 
-运行 `python tests/test_defense.py` 验证市场条件、回撤分档、次日减仓和费用回放。运行 `python tests/test_outlook.py` 验证预告时点、行业景气、持仓保留和长周期。运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
+运行 `python tests/test_allocation.py` 验证因子权重、名额分配、独立股票池和时间隔离。运行 `python tests/test_defense.py` 验证市场条件、回撤分档、次日减仓和费用回放。运行 `python tests/test_outlook.py` 验证预告时点、行业景气、持仓保留和长周期。运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
 
 ## V3.2 · 离线合成示例和自备行情
 
