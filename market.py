@@ -1,4 +1,4 @@
-"""V3.9 daily update and research. Never load V1 pickle files or account state."""
+"""V4.0 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -43,6 +43,10 @@ SCOPE = {
     "defense": "510300 ETF 滚动名单 · 组合防御",
     "defense500": "510500 ETF 固定名单 · 组合防御",
     "defense-cycle": "510300 ETF 长周期 · 组合防御",
+    "mix": "510300 ETF 滚动名单 · 动态双组合",
+    "mix500": "510500 ETF 固定名单 · 动态双组合",
+    "mix-cycle": "510300 ETF 长周期 · 动态双组合",
+    "mix-test": "512100 ETF 独立股票池 · 冻结检验",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -114,9 +118,11 @@ def members(folder, scope, offline, session, force=False):
     return pool
 
 
-# AN202504181658602166. The delisting session had no price limit.
-# Confirm both observed closes before accepting this one discontinuity.
-REOPEN = pd.Timestamp("2025-04-28")
+# First delisting sessions with no price limit. Match both observed closes.
+DELISTING = {
+    "sz300630": ("2025-03-21", "2025-04-28", 2.49, 0.65),  # AN202504181658602166
+    "sz300379": ("2025-11-25", "2025-12-30", 3.02, 1.23),  # AN202512221805983203
+}
 
 # Reviewed Sina adjusted closes around suspensions and penny-stock ticks.
 # Narrow matches for the long replay only. Never edit the underlying bars.
@@ -162,16 +168,11 @@ def validate(d, code, *, partial=False, historical=False, days=None):
     large = d.close.pct_change(fill_method=None).abs().gt(limit(code) + 0.01)
     if code != INDEX and len(d) < days and not partial:
         large.iloc[:5] = False  # 新股上市前五日可能无涨跌幅限制
-    if historical and code == "sz300630" and REOPEN in d.index:
-        i = d.index.get_loc(REOPEN)
-        if (
-            i > 0
-            and d.index[i - 1] == pd.Timestamp("2025-03-21")
-            and np.allclose(d.close.iloc[i - 1 : i + 1], [2.49, 0.65], atol=0.0001)
-        ):
-            large.loc[REOPEN] = False
-    if historical and days == CYCLE_DAYS:
-        for before, after, old, new in CYCLE_MOVES.get(code, ()):
+    if historical:
+        reviewed = list(CYCLE_MOVES.get(code, ())) if days == CYCLE_DAYS else []
+        if code in DELISTING:
+            reviewed.append(DELISTING[code])
+        for before, after, old, new in reviewed:
             when = pd.Timestamp(after)
             if when not in d.index:
                 continue
@@ -293,9 +294,10 @@ def align(d, bench, code, sector, historical=False):
     d["eligible"] = active & ((~dates.isin(missing)).cumsum() >= 250)
     d["buyable"] = active & (move < bound)
     d["sellable"] = active & (move > -bound)
-    if historical and code == "sz300630":
-        d.loc[dates >= REOPEN, ["eligible", "buyable"]] = False
-        d.loc[dates == REOPEN, "sellable"] = active.loc[dates == REOPEN]
+    if historical and code in DELISTING:
+        reopen = pd.Timestamp(DELISTING[code][1])
+        d.loc[dates >= reopen, ["eligible", "buyable"]] = False
+        d.loc[dates == reopen, "sellable"] = active.loc[dates == reopen]
     return d.reset_index(), missing.strftime("%Y-%m-%d").tolist()
 
 
@@ -368,8 +370,9 @@ def download(
 
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
+    mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
     defensive = scope in ("defense", "defense500", "defense-cycle")
-    long_window = scope in ("cycle", "defense-cycle")
+    long_window = scope in ("cycle", "defense-cycle", "mix-cycle")
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
@@ -378,7 +381,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     out = (
         ROOT
         / "output"
-        / ("v39" if defensive else "v38" if expanded else "v37")
+        / ("v40" if mix else "v39" if defensive else "v38" if expanded else "v37")
         / provider
         / scope
     )
@@ -391,6 +394,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "style": " · 市值风格与止损",
             "outlook": " · 景气与换手",
             "defense": " · 组合防御",
+            "mix": " · 动态双组合",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -399,7 +403,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
         index, _ = refresh(folder, INDEX, cutoff(now), fetch, force, days=days)
         session = index.index[-1].date()
-        if styled:
+        if styled or mix:
             large, _ = refresh(
                 folder, sources.LARGE_INDEX, session, fetch, force, days=days
             )
@@ -408,14 +412,17 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
             raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
         timeline = None
-        if scope == "history" or enhanced:
+        if scope == "history" or enhanced or mix:
             default_dir = (
                 history.BUILTIN.with_name("history500")
-                if scope in ("quality500", "style500", "outlook500", "defense500")
+                if scope
+                in ("quality500", "style500", "outlook500", "defense500", "mix500")
                 else history.BUILTIN
             )
             if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
+            if scope == "mix-test":
+                default_dir = history.BUILTIN.with_name("history1000")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
         else:
@@ -464,7 +471,14 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         )
     if defensive:
         prepared["defense"] = True
+    if mix:
+        prepared["allocation"] = large.close
+        prepared["external_test"] = scope == "mix-test"
     result = run(prepared)
+    if mix:
+        audit["allocation"] = result["allocation"]["latest"]
+        if scope == "mix-test":
+            audit["frozen"] = result["allocation"]["frozen"]
     if defensive:
         audit["defense"] = {
             k: v["latest"] for k, v in result["defense"]["books"].items()
@@ -531,10 +545,12 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
-        if scope in ("quality500", "style500", "outlook500", "defense500"):
+        if scope in ("quality500", "style500", "outlook500", "defense500", "mix500"):
             note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
         if long_window:
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
+        if scope == "mix-test":
+            note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息。冻结检验在初始学习段后另从空仓开始。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -628,7 +644,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.9 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V4.0 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -647,12 +663,13 @@ def main():
         "style",
         "outlook",
         "defense",
+        "mix",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook 或 defense"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense 或 mix"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.9  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V4.0  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

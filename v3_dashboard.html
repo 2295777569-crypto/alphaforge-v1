@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V3.9 · 策略研究</title>
+<title>AlphaForge V4.0 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -53,11 +53,29 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
 @media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V3.9</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V4.0</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
 <main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="trend" aria-pressed="true">轮动验证</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button id="mixTab" data-view="mix" aria-pressed="false" hidden>动态双组合</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+</div>
+<div id="mix" class="view" hidden>
+<div class="row research-controls"><h2>动态因子与 Alpha / Beta 配比</h2>
+<label>区间　<select id="mixSlice"><option value="test">留出段</option><option value="full">全期</option><option value="observation">观察段</option></select></label></div>
+<div id="mixCards" class="grid kpis"></div>
+<section><div class="row"><label>净值对照　<select id="mixPlot"><option value="gain">累计收益</option><option value="drop">区间内回撤</option></select></label><small id="mixDates"></small></div>
+<div id="mixChart" class="chart"></div><div id="mixMetrics" class="scroll"></div>
+<p class="hint">H 为原动态权重。X 同时考虑最近表现和方向一致性。Y 根据中证 500 和沪深 300 的相对强弱调整因子偏好。Z 再按市场状态切换 Alpha 与 Beta 名额。这里按历史信息滚动学习，未叠加止损或降仓。</p></section>
+<section id="frozenPanel" hidden><h2>独立股票池 · 冻结权重检验</h2>
+<p id="frozenNote"></p><div id="frozenChart" class="chart"></div><div id="frozenMetrics" class="scroll"></div>
+<small>按年报顺序剔除旧样本股票，剔除条件含事后信息。测试期间继续使用当时可见的价格、风格和市场信号，学习参数保持冻结。历史区间与旧样本重叠。</small></section>
+<section><h2>Z 组目标仓位 · 调仓信号日</h2><div id="mixExposure" class="chart"></div>
+<small>市场三项条件分别为指数趋势、股票池广度和波动率。通过 0 至 1 项时分配 16 个 Alpha 名额，2 项时分配 8 个，3 项时分配 4 个。Beta 为核心多因子组合。仓位经行业上限调整，实际成交另受涨跌停及整手限制。</small></section>
+<section><div class="row"><h2>因子权重与市场风格</h2><label>信号日　<select id="mixDay"></select></label></div>
+<p id="mixNote"></p><div id="mixWeights" class="scroll"></div>
+<small>近 20 日和 60 日指数收益差均为正时偏向动量，均为负时偏向防御，方向不一时沿用 X。最新收盘信号未执行。</small></section>
+<section><h2>Z 组最新候选股</h2><div id="mixPicks" class="scroll"></div></section>
+<section><h2>滚动回测 · 单边加费后的全期累计收益</h2><div id="mixCosts" class="scroll"></div><small>各档独立计算整手数量、费用与现金。1 bp 为成交金额的 0.01%。</small></section>
 </div>
 <div id="defense" class="view" hidden>
 <div class="row research-controls"><h2>组合防御与动态仓位</h2>
@@ -236,7 +254,7 @@ if(!data) el('tag').textContent='请运行 python research.py --demo 并打开�
 else render(data);
 function render(d){
  const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
- const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制'};
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制',X:'X 动态权重',Y:'Y 风格倾斜',Z:'Z 名额切换'};
  const table=(id,head,rows)=>{
    const t=document.createElement('table');el(id).replaceChildren(t);
    [head,...rows].forEach((row,i)=>{
@@ -253,7 +271,7 @@ function render(d){
  }
  el('kind').textContent=el('tag').textContent;
  const ref=el('ref');
- for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W']){
+ for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z']){
    if(d.paths[k])ref.add(new Option(names[k]||k,k));
  }
  const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
@@ -278,7 +296,7 @@ function render(d){
      grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
  }
  const paths=Object.entries(d.paths);
- const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',基准:'#71829c'};
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',X:'#1761bc',Y:'#ab5a08',Z:'#007869',基准:'#71829c'};
  const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','I','J','基准'].includes(k)]))},
    xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
    series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
@@ -321,7 +339,7 @@ function render(d){
    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  };
  const select=document.querySelector('.watch');
- for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W'])if(d.paths[key])select.add(new Option(names[key],key));
+ for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z'])if(d.paths[key])select.add(new Option(names[key],key));
  const target=d.target;
  const gChart=draw('goalChart',{});
  select.onchange=()=>{
@@ -487,6 +505,36 @@ function render(d){
    qs.onchange();
    table(prefix+'Costs',['单边附加成本',...books.map(k=>names[k])],d.stress[base].map((v,i)=>[v.bps+' bp',...books.map(k=>signed(d.stress[k][i].total))]));
  }
+ if(d.allocation){
+   el('mixTab').hidden=false;
+   const books=['H','X','Y','Z'], mix=d.allocation, fixed=mix.frozen;
+   comparisonPanel('mix',books);
+   const opts=dates=>({legend:{type:'scroll',top:4},tooltip:{trigger:'axis',renderMode:'richText',confine:true,valueFormatter:v=>fmt(v)+'%'},
+     grid:{left:10,right:18,top:42,bottom:8,containLabel:true},
+     xAxis:{type:'category',data:dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}}});
+   if(fixed){
+     el('frozenPanel').hidden=false;
+     const annual=v=>(1+v)**(252/fixed.days)-1;
+     el('frozenNote').textContent=fixed.cutoff+' 收盘后冻结学习参数，'+fixed.start+' 起空仓回放至 '+fixed.end+'，共 '+fixed.days+' 个收益日。同期中证 500 年化 '+signed(annual(fixed.benchmark))+'。';
+     draw('frozenChart',{...opts(d.dates.slice(-fixed.days-1)),series:books.map(k=>({type:'line',color:colors[k],name:names[k],showSymbol:false,
+       data:fixed.paths[k].map(v=>+((v-1)*100).toFixed(3))}))});
+     table('frozenMetrics',['组合','累计收益','年化','最大回撤','另加 20 bp 年化'],books.map(k=>{
+       const cases=fixed.stress[k],v=cases[0];return [names[k],signed(v.total),signed(annual(v.total)),pct(v.drawdown),signed(annual(cases.at(-1).total))];
+     }));
+   }
+   draw('mixExposure',{...opts(mix.history.map(v=>v.signal)),series:['alphaWeight','betaWeight'].map((key,i)=>({
+     name:i?'Beta 核心':'Alpha 增强',type:'line',stack:'target',color:i?'#2763b2':'#008574',areaStyle:{opacity:.7},
+     showSymbol:false,step:'end',data:mix.history.map(v=>+(v[key]*100).toFixed(2))}))});
+   const records=[mix.latest,...mix.history.slice().reverse()], selectDay=el('mixDay');
+   records.forEach((v,i)=>selectDay.add(new Option(v.signal+(i?'':' · 最新'),i)));
+   selectDay.onchange=()=>{
+     const row=records[selectDay.value];
+     el('mixNote').textContent=row.mode+'　·　20 日差 '+pp(row.short)+'　·　60 日差 '+pp(row.long)+'　·　市场条件 '+row.votes+' / 3　·　Alpha '+row.alpha+' 只，Beta '+row.beta+' 只';
+     table('mixWeights',['Alpha 因子','X 权重','Y / Z 权重','倾斜幅度'],Object.keys(row.base).map(k=>[k,pct(row.base[k]),pct(row.adjusted[k]),pp(row.adjusted[k]-row.base[k])]));
+   };
+   selectDay.onchange();
+   table('mixPicks',['代码','行业','组合','Alpha 分','Beta 分','目标仓位'],mix.picks.map(v=>[v.code,v.industry,v.side,points(v.Alpha),points(v.Beta),pct(v.weight)]));
+ }
  if(d.outlook){
    el('outlookTab').hidden=false;
    const books=['Q','R','S','T'], o=d.outlook, z=o.latest;
@@ -593,7 +641,8 @@ function render(d){
      resize();
    };
  }
- if(d.defense)el('defenseTab').click();
+ if(d.allocation)el('mixTab').click();
+ else if(d.defense)el('defenseTab').click();
  else if(d.outlook)el('outlookTab').click();
  else if(d.style)el('styleTab').click();
  else if(d.quality)el('qualityTab').click();

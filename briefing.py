@@ -93,6 +93,38 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("allocation"):
+        mix = d["allocation"]
+        z = mix["latest"]
+        lines += [
+            "",
+            "## 动态双组合",
+            "",
+            f"{z['signal']} 风格为{z['mode']}，市场条件通过 {z['votes']} / 3 项。Z 组分配 {z['alpha']} 个 Alpha 名额和 {z['beta']} 个 Beta 名额。最新信号尚未执行。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 |",
+            "|---|---:|---:|---:|",
+        ]
+        for k, label in zip("HXYZ", ["原动态因子", "动态权重", "风格倾斜", "名额切换"]):
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} |"
+            )
+        if "frozen" in mix:
+            f = mix["frozen"]
+            lines += [
+                "",
+                "### 独立股票池的冻结检验",
+                "",
+                f"{f['cutoff']} 冻结参数，{f['start']} 起空仓回放 {f['days']} 个收益日。筛选含事后信息，历史区间有重叠。",
+                "",
+                "| 组合 | 年化 | 最大回撤 |",
+                "|---|---:|---:|",
+            ]
+            for k, cases in f["stress"].items():
+                annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
+                lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
     if d.get("defense"):
         books = d["defense"]["books"]
         z = books["W"]["latest"]

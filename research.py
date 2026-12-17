@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import allocation
 import defense
 import quality
 import outlook
@@ -149,7 +150,9 @@ def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
     return cash, fees, turn
 
 
-def stress(p, plans, start, cash0, extra_bps, bands=None, controller=None):
+def stress(
+    p, plans, start, cash0, extra_bps, bands=None, controller=None, *, capture=False
+):
     """Re-execute identical signals, recomputing affordability, lots and fees."""
     if controller and bands is None:
         raise ValueError("防御回放需要单股止损阈值")
@@ -177,12 +180,16 @@ def stress(p, plans, start, cash0, extra_bps, bands=None, controller=None):
             controller.observe(signal, px.name, cash, value)
         nav.append(value / cash0)
     nav = np.array(nav)
-    return dict(
+    result = dict(
         bps=extra_bps,
         total=nav[-1] - 1,
         drawdown=(nav / np.maximum.accumulate(nav) - 1).min(),
         fees=fees,
     )
+    if capture:
+        result["nav"] = nav.tolist()
+        result["unpriced"] = [code for code in held if p["volume"].iloc[-1][code] == 0]
+    return result
 
 
 def read_holdings(path, cash, prices):
@@ -245,7 +252,14 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     stop_books = {}
     if p.get("defense") and not (styled and "guidance" in p):
         raise ValueError("防御回放需要完整的 T 组数据")
-    states = defense.environments(p, start) if p.get("defense") else None
+    states = (
+        defense.environments(p, start)
+        if p.get("defense") or "allocation" in p
+        else None
+    )
+    mix = allocation.rolling(p, signals, ic, states) if "allocation" in p else {}
+    if mix:
+        extra += allocation.BOOKS
     protection = {}
     reference_exposure = []
     if styled:
@@ -255,13 +269,15 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         if "guidance" in p:
             extra += ("R", "S", "T")
             stopped += ("R", "S", "T")
-            if states:
+            if p.get("defense"):
                 extra += defense.BOOKS
                 stopped += defense.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
         controller = defense.Controller(name, states) if name in defense.BOOKS else None
-        if name in extra:
+        if name in allocation.BOOKS:
+            plans = {t: pair[0][name] for t, pair in mix.items()}
+        elif name in extra:
             plans = {
                 t: pair[0]["T" if controller else name]
                 for t, pair in experiments.items()
@@ -473,6 +489,29 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if mix:
+        extensions["allocation"] = allocation.report(
+            p, frame, ic, states, [pair[1] for pair in mix.values()]
+        )
+        if p.get("external_test"):
+            anchor, fixed, check = allocation.frozen_plans(
+                p, signals, ic, states, start
+            )
+            check["stress"] = {
+                k: [
+                    stress(p, targets, anchor, cash0, bps, capture=bps == 0)
+                    for bps in (0, 5, 10, 20)
+                ]
+                for k, targets in fixed.items()
+            }
+            check["paths"] = {
+                k: cases[0].pop("nav") for k, cases in check["stress"].items()
+            }
+            check["unpriced"] = {
+                k: cases[0].pop("unpriced") for k, cases in check["stress"].items()
+            }
+            check["benchmark"] = float(bench.iloc[-1] / bench.loc[dates[anchor]] - 1)
+            extensions["allocation"]["frozen"] = check
     if protection:
         extensions["defense"] = dict(
             books=protection, referenceAverage=float(np.mean(reference_exposure))
@@ -629,6 +668,33 @@ def write_report(result, out, refresh_demo=False):
         pd.DataFrame(result["quality"]["history"]).to_csv(
             out / "quality.csv", index=False, encoding="utf-8-sig"
         )
+    if "allocation" in result:
+        mix = result["allocation"]
+        rows = []
+        for entry in mix["history"]:
+            row = {
+                key: value
+                for key, value in entry.items()
+                if key not in ("base", "adjusted")
+            }
+            for key in ("base", "adjusted"):
+                row.update({key + "_" + k: v for k, v in entry[key].items()})
+            rows.append(row)
+        pd.DataFrame(rows).to_csv(
+            out / "allocation.csv", index=False, encoding="utf-8-sig"
+        )
+        if "frozen" in mix:
+            frozen = mix["frozen"]
+            pd.DataFrame(
+                frozen["paths"], index=result["dates"][-(frozen["days"] + 1) :]
+            ).to_csv(out / "frozen_nav.csv", index_label="date", encoding="utf-8-sig")
+            pd.DataFrame(
+                [
+                    dict(book=k, **case)
+                    for k, cases in mix["frozen"]["stress"].items()
+                    for case in cases
+                ]
+            ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
     if "defense" in result:
         pd.DataFrame(
             [

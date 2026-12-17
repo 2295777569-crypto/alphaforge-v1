@@ -240,12 +240,17 @@ def alpha_signals(p, t):
     return frame
 
 
-def scores(p, t, *, contributions=None):
-    frame = alpha_signals(p, t)
+def beta_weights(p, t):
     opts = CFG["composite"]
     w = backtest.ic_weights(p["ic"], t, 250, opts["top_k_factors"], opts["max_weight"])
     if w is None:
         raise ValueError("有效 IC 因子不足，无法满足上限")
+    return w
+
+
+def scores(p, t, *, contributions=None, fixed_beta=None):
+    frame = alpha_signals(p, t)
+    w = beta_weights(p, t) if fixed_beta is None else fixed_beta
     parts = {
         k: factors.winsorize_zscore(p["fac"][k].iloc[[t]]).iloc[0] * v
         for k, v in w.items()
@@ -267,8 +272,16 @@ def scores(p, t, *, contributions=None):
     return eligible
 
 
-def portfolio(frame, name, votes):
-    counts = V3["portfolios"][name]
+def portfolio(frame, name, votes, *, counts=None):
+    if counts is None:
+        counts = V3["portfolios"][name]
+    elif (
+        name == "G"
+        or len(counts) != 2
+        or sum(counts) != 20
+        or any(type(n) is not int or n < 0 for n in counts)
+    ):
+        raise ValueError("双组合名额必须为合计 20 的两个非负整数，且不可覆盖 G")
     budgets = V3["dynamic"][int(votes)] if name == "G" else [n / 20 for n in counts]
     selected = {}
     for side, n, budget in zip(["Alpha", "Beta"], reversed(counts), reversed(budgets)):
