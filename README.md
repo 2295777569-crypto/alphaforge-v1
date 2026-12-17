@@ -1,4 +1,27 @@
-# AlphaForge V4.0 · 动态因子与 Alpha / Beta 双组合
+# AlphaForge V4.1 · T / U 动态组合与基本面
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V41_REPORT.html)　·　[五组回测与交易成本](V41_RESULTS.md)　·　[回测前固定的规则](V41_PROTOCOL.md)
+
+**510500 固定池里，加入扣非盈利的 QF 组全期年化 19.47%，最大回撤 10.96%，留出段年化 17.65%。** 换到 512100 子集，QF 全期年化降到 1.30%，留出段年化为 −1.78%。这轮没有验证能稳定实现年化 20% 且最大回撤不超过 15%。默认 E 组不变。
+
+TU 用站上 60 日均线的股票比例分配 T 的权重，剩余部分分给 U。QF、CF、VL 在 TU 上依次加入扣非盈利能力、经营现金流和估值。每一步单独回放，方便判断哪项改动影响了收益。
+
+### 如何使用 V4.1
+
+下载离线报告后直接用浏览器打开。要更新行情或查看明细，可在 Windows 双击 `AlphaForge.cmd`，也可在安装依赖后运行下列命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 21 → 1 | `python market.py --scope blend` |
+| 510500 固定 | 2 → 22 → 1 | `python market.py --scope blend500` |
+| 510300 长周期 | 2 → 23 → 1 | `python market.py --scope blend-cycle` |
+| 512100 子集 | 2 → 24 → 1 | `python market.py --scope blend-test` |
+
+首次使用需联网补齐扩展财报和总市值。缓存齐全后可加 `--offline`。完整报告在 `output/v41/sina/<范围>/index.html`。打开“T/U 与基本面”查看收益曲线、因子覆盖率和最新排名，在“组合防御”页选择组合核对每日仓位。`blend.csv` 记录各调仓日的覆盖率，`blend_candidates.csv` 记录最新 VL 前 30 名，`defense.csv` 记录每日预算与实际仓位。
+
+![五个样本中 510500 固定池的回撤对比](assets/v41-preview.png)
+
+## AlphaForge V4.0 · 动态因子与 Alpha / Beta 双组合
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V40_REPORT.html)　·　[五个股票池及冻结检验结果](V40_RESULTS.md)　·　[实验规则](V40_PROTOCOL.md)
 

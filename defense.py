@@ -3,6 +3,8 @@
 import numpy as np
 import pandas as pd
 
+import blend
+
 BOOKS = ("U", "V", "W")
 
 
@@ -66,7 +68,11 @@ class Controller:
     def signal(self, t, nav, rebalance):
         state = self.states[t]
         dd = nav[-1] / max(nav[-120:]) - 1
-        cap = budget(self.book, state["votes"], dd)
+        if self.book in blend.BOOKS:
+            b = state["breadth"]
+            cap = b + (1 - b) * budget("U", state["votes"], dd)
+        else:
+            cap = budget(self.book, state["votes"], dd)
         trim = self.actual > (cap + 0.02 if cap else 0)
         action = "调仓" if rebalance else "减仓" if trim else "维持"
         return dict(
