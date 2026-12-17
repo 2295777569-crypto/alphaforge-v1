@@ -1,4 +1,26 @@
-# AlphaForge V3.7 · 市值风格与移动止损
+# AlphaForge V3.8 · 行业景气、业绩预告与换手控制
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V38_REPORT.html)　·　[分年回测与风险](V38_RESULTS.md)　·　[实验规则](V38_PROTOCOL.md)
+
+**T 组在 510500 固定样本中扣费后年化 20.68%，最大回撤 21.47%，留出段年化 14.08%。** 510300 滚动样本拉长到 2019 年 9 月至 2026 年 12 月后，T 组年化仅 1.78%，最大回撤 49.06%。尚未稳定达到年化 20%、最大回撤不超过 15% 的目标。新增组合只用于研究，默认 E 组不变，历史表现不代表未来收益。
+
+### 如何使用 V3.8
+
+下载上方 HTML 文件后，直接用浏览器打开，可在四个样本之间切换，查看分年收益和加费后的结果。重新拉取行情可双击 `AlphaForge.cmd`，或按下表运行。
+
+| 样本 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 11 → 1 | `python market.py --scope outlook` |
+| 510500 固定 | 2 → 12 → 1 | `python market.py --scope outlook500` |
+| 510300 长周期 | 2 → 13 → 1 | `python market.py --scope cycle` |
+
+首次需联网。长周期另存 2061 日行情至 `data/market/sina-long/`，公告缓存在 `data/market/guidance/`。已有完整缓存可加 `--offline`。新报告保存在 `output/v38/sina/<范围>/`。旧范围的输出路径保持不变。
+
+“景气与换手”页从 Q 组开始逐项对照。R 增加行业景气，S 增加公司业绩预告增速变化，T 优先保留仍在前 30 名的持仓。预告缺失按中性处理。“风格与止损”页可筛选各组止损记录。下载日报或查看 `outlook.csv`、`stops.csv` 和 `audit.json` 可复核信号覆盖和成交限制。
+
+![V3.8 四组策略扣费后收益与风险对照](assets/v38-preview.png)
+
+## V3.7 · 市值风格与移动止损
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V37_REPORT.html)　·　[回测结果](V37_RESULTS.md)　·　[研究规则](V37_PROTOCOL.md)　·　[源码和 Windows 启动脚本](https://github.com/2295777569-crypto/alphaforge-v1/archive/refs/heads/main.zip)　·　[V3.6 对照](V36_RESULTS.md)
 
@@ -85,7 +107,7 @@ python market.py --scope sample --provider baostock
 python market.py --scope sample --provider sina --offline
 ```
 
-运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
+运行 `python tests/test_outlook.py` 验证预告时点、行业景气、持仓保留和长周期。运行 `python tests/test_style.py` 验证风格时点、成交约束和止损。运行 `python tests/test_quality.py` 验证财报时间、融资缓存和动态持股。运行 `python tests/test_history.py` 检验披露延迟、成分隔离及持仓结算。可运行 `python tests/test_trend.py` 检验信号、风险上限与时间分界，运行 `python tests/test_market.py` 离线验证行情适配、增量更新、异常拦截与报告生成。测试不需要行情站点可用。
 
 ## V3.2 · 离线合成示例和自备行情
 

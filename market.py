@@ -1,4 +1,4 @@
-"""V3.7 daily update and research. Never load V1 pickle files or account state."""
+"""V3.8 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -18,12 +18,14 @@ import pandas as pd
 import market_sources as sources
 import history
 import quality_data
+import guidance
 from quality import signal_positions
 from dual import STEP
 from market_sources import INDEX, PRICES, FIELDS, PROVIDERS
 from research import ROOT, prepare, run, write_report
 
 DAYS = 1061
+CYCLE_DAYS = 2061
 SCOPE = {
     "sample": "固定百股样本",
     "zz500": "中证 500 当前成分股",
@@ -35,6 +37,9 @@ SCOPE = {
     "quality500": "510500 ETF 年报固定名单 · 财报与融资验证",
     "style": "510300 ETF 滚动名单 · 市值风格与止损",
     "style500": "510500 ETF 固定名单 · 市值风格与止损",
+    "outlook": "510300 ETF 滚动名单 · 景气与换手",
+    "outlook500": "510500 ETF 固定名单 · 景气与换手",
+    "cycle": "510300 ETF 长周期 · 景气与换手",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -110,8 +115,27 @@ def members(folder, scope, offline, session, force=False):
 # Confirm both observed closes before accepting this one discontinuity.
 REOPEN = pd.Timestamp("2025-04-28")
 
+# Reviewed Sina adjusted closes around suspensions and penny-stock ticks.
+# Narrow matches for the long replay only. Never edit the underlying bars.
+CYCLE_MOVES = {
+    "sh600074": [
+        ("2020-04-28", "2020-04-29", 0.27, 0.24),
+        ("2020-05-20", "2020-05-21", 0.17, 0.19),
+    ],
+    "sh600733": [("2018-02-01", "2018-09-27", 52.69 / 3.5, 9.50)],
+    "sh600804": [
+        ("2025-04-29", "2025-06-10", 0.62, 0.23),
+        ("2025-06-24", "2025-06-25", 0.17, 0.15),
+    ],
+    "sz000629": [("2017-04-19", "2018-08-24", 3.07, 3.84)],
+    "sz000792": [("2020-04-29", "2021-08-10", 8.84, 35.90)],
+    "sz002411": [("2023-04-28", "2023-06-19", 3.23, 0.68)],
+    "sz002450": [("2021-05-21", "2021-05-24", 0.26, 0.23)],
+}
 
-def validate(d, code, *, partial=False, historical=False):
+
+def validate(d, code, *, partial=False, historical=False, days=None):
+    days = days or DAYS
     if (
         d.empty
         or not d.index.is_unique
@@ -133,7 +157,7 @@ def validate(d, code, *, partial=False, historical=False):
         raise ValueError("高低价与开收盘冲突")
     # Screening heuristic. A large legal move can also trigger a review.
     large = d.close.pct_change(fill_method=None).abs().gt(limit(code) + 0.01)
-    if code != INDEX and len(d) < DAYS and not partial:
+    if code != INDEX and len(d) < days and not partial:
         large.iloc[:5] = False  # 新股上市前五日可能无涨跌幅限制
     if historical and code == "sz300630" and REOPEN in d.index:
         i = d.index.get_loc(REOPEN)
@@ -143,12 +167,27 @@ def validate(d, code, *, partial=False, historical=False):
             and np.allclose(d.close.iloc[i - 1 : i + 1], [2.49, 0.65], atol=0.0001)
         ):
             large.loc[REOPEN] = False
+    if historical and days == CYCLE_DAYS:
+        for before, after, old, new in CYCLE_MOVES.get(code, ()):
+            when = pd.Timestamp(after)
+            if when not in d.index:
+                continue
+            i = d.index.get_loc(when)
+            if (
+                i > 0
+                and d.index[i - 1] == pd.Timestamp(before)
+                and np.allclose(
+                    d.close.iloc[i - 1 : i + 1], [old, new], atol=0.0001, rtol=0
+                )
+            ):
+                large.loc[when] = False
     if large.any():
         raise ValueError(f"{large.idxmax().date()} 异常跳价，请核对复权与交易规则")
 
 
-def refresh(folder, code, end, fetch, force=False, historical=False):
+def refresh(folder, code, end, fetch, force=False, historical=False, days=None):
     """Keep adjusted series coherent across dividends. Replace only verified files."""
+    days = days or DAYS
     path = folder / (code + ".csv")
     old = None
     if path.is_file():
@@ -159,7 +198,7 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
                 parse_dates=["date"],
                 float_precision="round_trip",
             )
-            validate(old, code, historical=historical)
+            validate(old, code, historical=historical, days=days)
         except (ValueError, TypeError, KeyError, AttributeError):
             if not force:
                 raise
@@ -167,7 +206,7 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
     if old is not None:
         if old.index[-1].date() > end:
             raise ValueError("缓存含未来日期，请检查系统时钟")
-        if code == INDEX and len(old) != DAYS and not force:
+        if code == INDEX and len(old) != days and not force:
             raise ValueError("基准缓存记录不完整，请全量刷新")
         if not fetch or (not force and code != INDEX and old.index[-1].date() == end):
             return old, "缓存"
@@ -177,9 +216,9 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
     current = None
     if not force and old is not None and code != INDEX:
         n = (end - old.index[-1].date()).days + 8
-        if n < DAYS:
+        if n < days:
             new = fetch(code, end, n)
-            validate(new, code, partial=True, historical=historical)
+            validate(new, code, partial=True, historical=historical, days=days)
             overlap = old.index.intersection(new.index)
             if (
                 len(overlap) >= 3
@@ -192,19 +231,19 @@ def refresh(folder, code, end, fetch, force=False, historical=False):
                     atol=1e-9,
                 )
             ):
-                current = pd.concat([old.loc[old.index < new.index[0]], new]).tail(DAYS)
+                current = pd.concat([old.loc[old.index < new.index[0]], new]).tail(days)
                 mode = "增量"
             else:
                 mode = "重叠期变化，已全量重取"
     if current is None:
         current = fetch(
-            code, end, DAYS + int(end < dt.datetime.now(CHINA).date())
-        ).tail(DAYS)
-    validate(current, code, historical=historical)
+            code, end, days + int(end < dt.datetime.now(CHINA).date())
+        ).tail(days)
+    validate(current, code, historical=historical, days=days)
     last = current.index[-1].date()
     if code == INDEX:
         if (
-            len(current) < DAYS
+            len(current) < days
             or last > end
             or (end - last).days > 12
             or current.index.to_series().diff().max().days > 13
@@ -266,6 +305,7 @@ def download(
     force=False,
     audit_name="audit.json",
     timeline=None,
+    days=None,
 ):
     end = bench.index[-1].date()
 
@@ -274,7 +314,9 @@ def download(
         info = dict(code=code, industry=sector)
         try:
             historical = timeline is not None
-            d, info["update"] = refresh(folder, code, end, fetch, force, historical)
+            d, info["update"] = refresh(
+                folder, code, end, fetch, force, historical, days
+            )
             daily, info["gaps"] = align(d, bench, code, sector, historical)
             if historical:
                 membership, labels, _, exits = timeline
@@ -323,29 +365,42 @@ def download(
 
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
-    folder = ROOT / "data" / "market" / provider
-    out = ROOT / "output" / "v37" / provider / scope
+    expanded = scope in ("outlook", "outlook500", "cycle")
+    days = CYCLE_DAYS if scope == "cycle" else DAYS
+    folder = (
+        ROOT
+        / "data"
+        / "market"
+        / (provider + "-long" if scope == "cycle" else provider)
+    )
+    out = ROOT / "output" / ("v38" if expanded else "v37") / provider / scope
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
-    styled = scope in ("style", "style500")
+    styled = expanded or scope in ("style", "style500")
     enhanced = styled or scope in ("quality", "quality500")
     if history_dir:
         label = (
             PROVIDERS[provider]
             + " · 自备历史名单"
             + (
-                " · 市值风格与止损"
-                if styled
-                else " · 财报与融资验证" if enhanced else ""
+                " · 景气与换手"
+                if expanded
+                else (
+                    " · 市值风格与止损"
+                    if styled
+                    else " · 财报与融资验证" if enhanced else ""
+                )
             )
         )
         out = out / "custom"
     print(label, "离线回放" if offline else "正在获取股票清单与日线…", flush=True)
     now = dt.datetime.now(CHINA)
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
-        index, _ = refresh(folder, INDEX, cutoff(now), fetch, force)
+        index, _ = refresh(folder, INDEX, cutoff(now), fetch, force, days=days)
         session = index.index[-1].date()
         if styled:
-            large, _ = refresh(folder, sources.LARGE_INDEX, session, fetch, force)
+            large, _ = refresh(
+                folder, sources.LARGE_INDEX, session, fetch, force, days=days
+            )
             if not large.index.equals(index.index):
                 raise ValueError("沪深 300 与基准日期不一致，请全量刷新")
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
@@ -354,9 +409,11 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         if scope == "history" or enhanced:
             default_dir = (
                 history.BUILTIN.with_name("history500")
-                if scope in ("quality500", "style500")
+                if scope in ("quality500", "style500", "outlook500")
                 else history.BUILTIN
             )
+            if scope == "cycle":
+                default_dir = history.BUILTIN.with_name("history_long")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
         else:
@@ -370,6 +427,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             force,
             scope + "-audit.json",
             timeline,
+            days,
         )
     extra = None
     if enhanced:
@@ -393,7 +451,23 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         prepared["quality"] = extra[:2]
     if styled:
         prepared["style"] = (extra[2], large.close)
+    if expanded:
+        prepared["guidance"] = guidance.load(
+            folder.parent / "guidance",
+            pool,
+            index.index[300],
+            index.index[-1],
+            offline,
+            force,
+        )
     result = run(prepared)
+    if expanded:
+        audit["outlook"] = dict(
+            source=guidance.REPORT,
+            records=len(prepared["guidance"]),
+            signals=result["outlook"]["history"],
+            latest=result["outlook"]["latest"],
+        )
     if extra is not None:
         audit["quality"] = dict(
             reports=len(extra[0]),
@@ -449,8 +523,10 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
-        if scope in ("quality500", "style500"):
+        if scope in ("quality500", "style500", "outlook500"):
             note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
+        if scope == "cycle":
+            note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -463,6 +539,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         notice += "财报至少延迟一年，融资指标滞后两日，仅反映融资交易。"
     if styled:
         notice += "流通市值滞后两日。止损触发后最早次日收盘模拟卖出。"
+    if expanded:
+        notice += "公司业绩预告同比变化可能跨报告期，缺失按中性处理。"
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -540,7 +618,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V3.7 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V3.8 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -553,10 +631,15 @@ def main():
         help="自备历史成分、行业和可选现金结算和换股文件的目录",
     )
     args = cli.parse_args()
-    if args.history_dir and args.scope not in ("history", "quality", "style"):
-        cli.error("--history-dir 仅限 --scope history、quality 或 style")
+    if args.history_dir and args.scope not in (
+        "history",
+        "quality",
+        "style",
+        "outlook",
+    ):
+        cli.error("--history-dir 仅限 --scope history、quality、style 或 outlook")
     if len(sys.argv) == 1:
-        print("\nAlphaForge V3.7  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V3.8  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

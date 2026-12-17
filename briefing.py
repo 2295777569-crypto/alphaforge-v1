@@ -93,6 +93,24 @@ def daily_report(result):
             )
     else:
         lines.append("前 252 个收益日只作观察，目前没有留出段。")
+    if d.get("outlook"):
+        z = d["outlook"]["latest"]
+        lines += [
+            "",
+            "## 行业景气、公司业绩预告与换手",
+            "",
+            f"{z['signal']} 有 {z['sectors']} 个可比行业，候选股中 {z['comparable']} / {z['candidates']} 只有可比预告。跨报告期增速变化仅作代理，缺失中性。",
+            "",
+            "| 组合 | 年化 | 最大回撤 | 留出年化 | 年化单边换手 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for k, label in zip("QRST", ["原组止损", "行业景气", "业绩预告", "持仓保留"]):
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            turnover = row["turnover"] * 252 / section["full"]["days"]
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(turnover)} |"
+            )
     if d.get("style"):
         st = d["style"]
         events = [e for e in st["events"] if e["book"] == "P"]
