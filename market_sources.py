@@ -125,6 +125,15 @@ def sina(code, end, count):
         f"CN_MarketData.getKLineData?symbol={code}&scale=240&ma=no&datalen={count}"
     )
     d = bars(pd.DataFrame(json.loads(get(url)))).loc[:end]
+    # Sina appends a Sunday duplicate of the final SZSE bar for delisted LeTV.
+    # Only discard this exact duplicate. All other weekend bars fail validation.
+    if (
+        code == "sz300104"
+        and len(d) >= 2
+        and d.index[-2:].equals(pd.to_datetime(["2020-07-20", "2021-06-27"]))
+        and d.iloc[-2].equals(d.iloc[-1])
+    ):
+        d = d.iloc[:-1]
     if code in (INDEX, LARGE_INDEX):
         return d
     payload = assigned_json(

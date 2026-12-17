@@ -96,6 +96,8 @@ def validation_report(paths):
     books = (*BOOKS, "C", "K", "L", "M") if "M" in paths else BOOKS
     if "P" in paths:
         books += ("N", "O", "P", "Q")
+    if "T" in paths:
+        books += ("R", "S", "T")
     series = {k: paths[k] for k in books}
     dates = series["B"].index
     observed = segment({k: v.iloc[: HOLDOUT_START + 1] for k, v in series.items()})

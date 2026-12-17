@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 import quality
+import outlook
 import style
 from costs import fee_of
 from diagnostics import (
@@ -120,6 +121,9 @@ def stats(nav, bench):
 
 
 def stop_day(p, i, plan, held, cash, stops, extra_bps=0):
+    if isinstance(plan, outlook.Buffered):
+        # Use yesterday's actual inventory before today's swaps or stop fills.
+        plan = plan.select(stops.previous, stops.pending)
     cash, fees, turn, blocked = stops.before_trade(p, i, held, cash, extra_bps)
     if plan is not None:
         if blocked:
@@ -221,7 +225,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     if styled:
         extra += ("N", "O", "P", "Q")
         bands = style.thresholds(p["ret"])
-        stop_books = {key: style.Stops(bands) for key in ("P", "Q")}
+        stopped = ("P", "Q")
+        if "guidance" in p:
+            extra += ("R", "S", "T")
+            stopped += ("R", "S", "T")
+        stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
         if name in extra:
             plans = {t: pair[0][name] for t, pair in experiments.items()}
@@ -414,9 +422,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             )
     extensions = {}
     if styled:
-        newest = style.tilt(
-            p, len(dates) - 1, quality.score(p, len(dates) - 1, frame)[0]
-        )
+        final_scores = quality.score(p, len(dates) - 1, frame)[0]
+        newest = style.tilt(p, len(dates) - 1, final_scores)
+        if "guidance" in p:
+            extensions["outlook"] = outlook.report(
+                outlook.plans(p, len(dates) - 1, final_scores),
+                [v[1].pop("outlook") for v in experiments.values()],
+            )
         extensions["style"] = style.report(
             newest,
             [v[1].pop("style") for v in experiments.values()],
@@ -560,6 +572,10 @@ def write_report(result, out, refresh_demo=False):
     if "quality" in result:
         pd.DataFrame(result["quality"]["history"]).to_csv(
             out / "quality.csv", index=False, encoding="utf-8-sig"
+        )
+    if "outlook" in result:
+        pd.DataFrame(result["outlook"]["history"]).to_csv(
+            out / "outlook.csv", index=False, encoding="utf-8-sig"
         )
     if "style" in result:
         pd.DataFrame(result["style"]["history"]).to_csv(

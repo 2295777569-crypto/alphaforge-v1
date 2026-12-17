@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V3.7 · 策略研究</title>
+<title>AlphaForge V3.8 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -53,11 +53,26 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
 @media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V3.7</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V3.8</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
 <main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="trend" aria-pressed="true">轮动验证</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+</div>
+<div id="outlook" class="view" hidden>
+<div class="row research-controls"><h2>行业景气、业绩预告与换手</h2>
+<label>区间　<select id="outlookSlice"><option value="test">留出段</option><option value="full">全期</option><option value="observation">观察段</option></select></label></div>
+<div id="outlookCards" class="grid kpis"></div>
+<section><div class="row"><label>净值对照　<select id="outlookPlot"><option value="gain">累计收益</option><option value="drop">区间内回撤</option></select></label><small id="outlookDates"></small></div>
+<div id="outlookChart" class="chart"></div><div id="outlookMetrics" class="scroll"></div>
+<p class="hint">Q 沿用融资增强和移动止损。R 加入行业景气，S 再纳入公司预告的归母净利润同比增速变化，T 优先保留仍在前 30 名的持仓。每组最多 20 只。留出段与往期研究有重叠。</p></section>
+<section><h2>换手与成本 · 全期</h2><div id="turnMetrics" class="scroll"></div>
+<small>年化单边换手按每次买卖金额合计除以当时净值，再除以二并年化，含建仓和止损。止损明细见“风格与止损”页。</small></section>
+<section><h2>单边额外费用与全期累计收益</h2><div id="outlookCosts" class="scroll"></div>
+<small>每档费用独立重算成交股数和保留名单。1 bp 为成交额的 0.01%。</small></section>
+<section><h2>S 组最新信号</h2><p id="outlookNote"></p><div id="outlookPicks" class="scroll"></div>
+<small>增速变化按最近两次公告计算，可能跨报告期。缺失按中性分处理。这里展示的是公司业绩预告，与券商一致预期口径不同。</small></section>
+<section><h2>信号覆盖 · 全期</h2><div id="outlookHistory" class="scroll"></div></section>
 </div>
 <div id="size" class="view" hidden>
 <div class="row research-controls"><h2>市值偏好、风格切换与止损</h2>
@@ -202,7 +217,7 @@ if(!data) el('tag').textContent='请运行 python research.py --demo 并打开�
 else render(data);
 function render(d){
  const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
- const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损'};
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留'};
  const table=(id,head,rows)=>{
    const t=document.createElement('table');el(id).replaceChildren(t);
    [head,...rows].forEach((row,i)=>{
@@ -219,7 +234,7 @@ function render(d){
  }
  el('kind').textContent=el('tag').textContent;
  const ref=el('ref');
- for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q']){
+ for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T']){
    if(d.paths[k])ref.add(new Option(names[k]||k,k));
  }
  const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
@@ -244,7 +259,7 @@ function render(d){
      grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
  }
  const paths=Object.entries(d.paths);
- const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',基准:'#71829c'};
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',基准:'#71829c'};
  const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','I','J','基准'].includes(k)]))},
    xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
    series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
@@ -287,7 +302,7 @@ function render(d){
    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  };
  const select=document.querySelector('.watch');
- for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q'])if(d.paths[key])select.add(new Option(names[key],key));
+ for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T'])if(d.paths[key])select.add(new Option(names[key],key));
  const target=d.target;
  const gChart=draw('goalChart',{});
  select.onchange=()=>{
@@ -453,6 +468,19 @@ function render(d){
    qs.onchange();
    table(prefix+'Costs',['单边附加成本',...books.map(k=>names[k])],d.stress[base].map((v,i)=>[v.bps+' bp',...books.map(k=>signed(d.stress[k][i].total))]));
  }
+ if(d.outlook){
+   el('outlookTab').hidden=false;
+   const books=['Q','R','S','T'], o=d.outlook, z=o.latest;
+   comparisonPanel('outlook',books);
+   for(const k of books.slice(1))el('stopBook').add(new Option(names[k],k));
+   table('turnMetrics',['组合','年化单边换手','费用 / 元','止损触发次数','全期年化','最大回撤'],
+     books.map(k=>[names[k],pct(d.stats[k].turnover*252/report.full.days),fmt(d.stats[k].fees),d.style.events.filter(e=>e.book===k).length,signed(d.stats[k].annual),pct(d.stats[k].drawdown)]));
+   el('outlookNote').textContent=z.signal+' 收盘　·　'+z.sectors+' 个行业可比　·　'+z.comparable+' / '+z.candidates+' 只有可比预告';
+   table('outlookPicks',['代码','行业','景气分','前次公告','最近公告','增速变化 / 百分点','R 分','S 分','目标权重'],
+     o.picks.map(v=>[v.code,v.industry,points(v.climate),v.previous||'—',v.notice||'—',fmt(v.delta),points(v.R),points(v.S),pct(v.weight)]));
+   table('outlookHistory',['信号日','候选股','可比行业','可比预告股数','预告覆盖率'],
+     [...o.history].reverse().map(v=>[v.signal,v.candidates,v.sectors,v.comparable,pct(v.coverage)]));
+ }
  if(d.style){
    el('styleTab').hidden=false;
    comparisonPanel('size',['L','N','O','P']);
@@ -517,7 +545,8 @@ function render(d){
      resize();
    };
  }
- if(d.style)el('styleTab').click();
+ if(d.outlook)el('outlookTab').click();
+ else if(d.style)el('styleTab').click();
  else if(d.quality)el('qualityTab').click();
  window.onresize=resize;
 

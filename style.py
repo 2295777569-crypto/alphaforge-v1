@@ -83,6 +83,7 @@ class Stops:
 
     def __init__(self, bands):
         self.bands = bands
+        self.previous = set()
         self.peaks = {}
         self.pending = {}
         self.events = []
@@ -137,6 +138,7 @@ class Stops:
     def observe(self, p, i, held):
         """An order triggered at this close cannot trade until a later close."""
         day = p["close"].index[i]
+        self.previous = set(held)
         self.peaks = {k: v for k, v in self.peaks.items() if k in held}
         for code, qty in held.items():
             if code in self.pending or not p["volume"].at[day, code] > 0:
