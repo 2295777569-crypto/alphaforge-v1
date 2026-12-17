@@ -1,4 +1,4 @@
-"""V4.0 daily update and research. Never load V1 pickle files or account state."""
+"""V4.1 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -47,6 +47,10 @@ SCOPE = {
     "mix500": "510500 ETF 固定名单 · 动态双组合",
     "mix-cycle": "510300 ETF 长周期 · 动态双组合",
     "mix-test": "512100 ETF 独立股票池 · 冻结检验",
+    "blend": "510300 ETF 滚动名单 · T/U 与基本面",
+    "blend500": "510500 ETF 固定名单 · T/U 与基本面",
+    "blend-cycle": "510300 ETF 长周期 · T/U 与基本面",
+    "blend-test": "512100 ETF 子集 · T/U 与基本面",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -371,19 +375,30 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
-    defensive = scope in ("defense", "defense500", "defense-cycle")
-    long_window = scope in ("cycle", "defense-cycle", "mix-cycle")
+    blend = scope in ("blend", "blend500", "blend-cycle", "blend-test")
+    defensive = blend or scope in ("defense", "defense500", "defense-cycle")
+    long_window = scope in ("cycle", "defense-cycle", "mix-cycle", "blend-cycle")
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    out = (
-        ROOT
-        / "output"
-        / ("v40" if mix else "v39" if defensive else "v38" if expanded else "v37")
-        / provider
-        / scope
+    if blend:
+        version = "v41"
+    elif mix:
+        version = "v40"
+    elif defensive:
+        version = "v39"
+    else:
+        version = "v38" if expanded else "v37"
+    out = ROOT / "output" / version / provider / scope
+    fixed500 = scope in (
+        "quality500",
+        "style500",
+        "outlook500",
+        "defense500",
+        "mix500",
+        "blend500",
     )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
@@ -395,6 +410,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "outlook": " · 景气与换手",
             "defense": " · 组合防御",
             "mix": " · 动态双组合",
+            "blend": " · T/U 与基本面",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -414,14 +430,11 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         timeline = None
         if scope == "history" or enhanced or mix:
             default_dir = (
-                history.BUILTIN.with_name("history500")
-                if scope
-                in ("quality500", "style500", "outlook500", "defense500", "mix500")
-                else history.BUILTIN
+                history.BUILTIN.with_name("history500") if fixed500 else history.BUILTIN
             )
             if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
-            if scope == "mix-test":
+            if scope in ("mix-test", "blend-test"):
                 default_dir = history.BUILTIN.with_name("history1000")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
@@ -449,6 +462,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             offline,
             force,
             include_caps=styled,
+            include_value=blend,
         )
     print(f"基准截至 {audit['end']}，计算策略及压力测试…", flush=True)
     prepared = prepare(data)
@@ -474,7 +488,13 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     if mix:
         prepared["allocation"] = large.close
         prepared["external_test"] = scope == "mix-test"
+    if blend:
+        prepared["blend"] = True
     result = run(prepared)
+    if blend:
+        audit["blend"] = dict(
+            latest=result["blend"]["latest"], signals=result["blend"]["history"]
+        )
     if mix:
         audit["allocation"] = result["allocation"]["latest"]
         if scope == "mix-test":
@@ -545,12 +565,14 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             if history_dir
             else "ETF 半年披露近似指数变动。行业按变更日次日可用假设，含 3 个手工标签。"
         )
-        if scope in ("quality500", "style500", "outlook500", "defense500", "mix500"):
+        if fixed500:
             note = "510500 ETF 2021 年报固定名单，行业以变更日代理披露日，含 15 个手工标签。"
         if long_window:
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         if scope == "mix-test":
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息。冻结检验在初始学习段后另从空仓开始。"
+        if scope == "blend-test":
+            note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -567,6 +589,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         notice += "公司业绩预告同比变化可能跨报告期，缺失按中性处理。"
     if defensive:
         notice += "防御仓位按前一日信号调整，实际回撤可能超过触发阈值。"
+    if blend:
+        notice += "总市值滞后两日，基本面按季度累计值简单年化。"
     audit.update(
         provider=provider, scope=scope, offline=offline, generated=now.isoformat()
     )
@@ -644,7 +668,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V4.0 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V4.1 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -664,12 +688,13 @@ def main():
         "outlook",
         "defense",
         "mix",
+        "blend",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense 或 mix"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix 或 blend"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V4.0  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V4.1  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

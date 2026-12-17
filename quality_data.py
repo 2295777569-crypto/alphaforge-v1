@@ -29,12 +29,18 @@ FIELDS = {
 }
 
 
-def request(report, day, codes):
+EXTRA_FIELDS = {
+    FINANCE: ["DEDUCT_BASIC_EPS", "MGJYXJJE", "BPS", "PARENT_NETPROFIT"],
+    CAP: ["TOTAL_MARKET_CAP"],
+}
+
+
+def request(report, day, codes, extra=()):
     date, code = FIELDS[report][:2]
     names = ",".join(f'"{c[2:]}"' for c in codes)
     params = dict(
         reportName=report,
-        columns=",".join(FIELDS[report]),
+        columns=",".join([*FIELDS[report], *extra]),
         filter=f"({date}='{day}')({code} in ({names}))",
         pageSize=500,
     )
@@ -56,12 +62,12 @@ def request(report, day, codes):
             time.sleep(1 + attempt)
 
 
-def normalize(report, day, codes, records):
+def normalize(report, day, codes, records, extra=()):
     fields = FIELDS[report]
     df = pd.DataFrame(records)
     if (
         df.empty
-        or not set(fields).issubset(df)
+        or not set(fields + list(extra)).issubset(df)
         or not df[fields[0]].str[:10].eq(day).all()
     ):
         raise ValueError(f"{report} {day} 日期或字段异常")
@@ -74,7 +80,8 @@ def normalize(report, day, codes, records):
         or not df[fields[1]].eq(ticker.str[:6]).all()
     ):
         raise ValueError(f"{report} {day} 证券代码异常或重复")
-    for key in fields[3:] if report == CAP else fields[-3:]:
+    numeric = fields[3:] if report == CAP else fields[-3:]
+    for key in numeric + list(extra):
         df[key] = pd.to_numeric(df[key], errors="raise")
         if np.isinf(df[key]).any():
             raise ValueError(f"{key} 数值异常")
@@ -83,7 +90,9 @@ def normalize(report, day, codes, records):
         df["cap"] = df.NOTLIMITED_MARKETCAP_A
         if df.cap.dropna().le(0).any():
             raise ValueError("流通市值必须为正")
-        return df[["code", "asof", "cap"]]
+        if extra and df.TOTAL_MARKET_CAP.dropna().le(0).any():
+            raise ValueError("总市值必须为正")
+        return df[["code", "asof", "cap", *extra]]
     if report == FINANCE:
         dates = df[["NOTICE_DATE", "UPDATE_DATE"]].apply(pd.to_datetime)
         if dates.isna().any().any() or (dates.NOTICE_DATE < df["asof"]).any():
@@ -95,7 +104,7 @@ def normalize(report, day, codes, records):
             df.release >= dates.UPDATE_DATE, dates.UPDATE_DATE
         )
         df["roe"] = df.WEIGHTAVG_ROE * 4 / pd.Timestamp(day).quarter
-        return df[["code", "asof", "release", "YSTZ", "SJLTZ", "roe"]]
+        return df[["code", "asof", "release", "YSTZ", "SJLTZ", "roe", *extra]]
     if (df[["RZMRE10D", "RZCHE10D"]] < 0).any().any():
         raise ValueError("融资成交额不能为负")
     total = df.RZMRE10D + df.RZCHE10D
@@ -105,7 +114,17 @@ def normalize(report, day, codes, records):
     return df[["code", "asof", "flow"]]
 
 
-def load(root, pool, dates, positions, offline=False, force=False, include_caps=False):
+def load(
+    root,
+    pool,
+    dates,
+    positions,
+    offline=False,
+    force=False,
+    include_caps=False,
+    include_value=False,
+):
+    include_caps = include_caps or include_value
     codes = sorted(pool)
     tag = hashlib.sha256(" ".join(codes).encode()).hexdigest()[:16]
     folder = root / tag
@@ -125,7 +144,9 @@ def load(root, pool, dates, positions, offline=False, force=False, include_caps=
     def one(job):
         report, stamp = job
         day = str(stamp.date())
-        path = folder / f"{report}-{day}.json"
+        extra = EXTRA_FIELDS.get(report, ()) if include_value else ()
+        prefix = "v41-" if extra else ""
+        path = folder / f"{prefix}{report}-{day}.json"
         cached = path.exists() and (offline or not force)
         if cached:
             records = json.loads(path.read_text(encoding="utf8"))
@@ -134,8 +155,13 @@ def load(root, pool, dates, positions, offline=False, force=False, include_caps=
                 raise ValueError(f"缺少财报、融资或市值缓存 {path}，请先联网运行")
             records = []
             for i in range(0, len(codes), 250):
-                records.extend(request(report, day, codes[i : i + 250]))
-        frame = normalize(report, day, codes, records)
+                chunk = codes[i : i + 250]
+                records.extend(
+                    request(report, day, chunk, extra)
+                    if extra
+                    else request(report, day, chunk)
+                )
+        frame = normalize(report, day, codes, records, extra)
         if not cached:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(records, ensure_ascii=False), encoding="utf8")

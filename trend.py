@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+import blend
 from dual import RISK
 from validation import periods
 
@@ -100,6 +101,8 @@ def validation_report(paths):
         books += ("R", "S", "T")
     if "W" in paths:
         books += ("U", "V", "W")
+    if "VL" in paths:
+        books += blend.BOOKS
     if "Z" in paths:
         books += ("H", "X", "Y", "Z")
     series = {k: paths[k] for k in books}

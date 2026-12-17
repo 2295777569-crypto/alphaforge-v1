@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pandas as pd
 
+import blend
 import style
 import outlook
 
@@ -86,6 +87,9 @@ def plans(p, t, frame):
         if "guidance" in p:
             added, info["outlook"] = outlook.plans(p, t, f)
             books.update(added)
+            if p.get("blend"):
+                added, info["blend"] = blend.plans(p, t, books["T"])
+                books.update(added)
     info.update(selected=len(dynamic), target=float(dynamic.weight.sum()))
     return books, info
 
@@ -94,6 +98,7 @@ def latest_report(p, frame, history):
     books, info = plans(p, len(p["close"]) - 1, frame)
     info.pop("style", None)
     info.pop("outlook", None)
+    info.pop("blend", None)
     selected = books["M"].copy()
     for k in ("asof", "release"):
         selected[k] = selected[k].dt.strftime("%Y-%m-%d")

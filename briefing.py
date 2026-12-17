@@ -125,6 +125,25 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("blend"):
+        data = d["blend"]
+        latest = d["defense"]["books"]["TU"]["latest"]
+        lines += [
+            "",
+            "## T / U 动态组合与基本面",
+            "",
+            f"{latest['signal']} 收盘后 T 权重 {pct(latest['breadth'])}，U 权重 {pct(1-latest['breadth'])}，组合预算 {pct(latest['budget'])}。尚未执行。",
+            f"全期有 {data['weakDays']} 个交易日的前一日为 U 低预算。下表弱市收益仅复合这些交易日。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 弱市收益 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for key in ("T", "U", "TU", "QF", "CF", "VL"):
+            row = d["stats"][key]
+            out = test["metrics"][key]["annual"] if test else None
+            lines.append(
+                f"| {key} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(data['weakReturns'][key])} |"
+            )
     if d.get("defense"):
         books = d["defense"]["books"]
         z = books["W"]["latest"]

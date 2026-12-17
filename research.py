@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 import allocation
+import blend
 import defense
 import quality
 import outlook
@@ -241,6 +242,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     stress_cases = {}
     rotations = {t: rotation_plan(p, t, frame) for t, frame in signals.items()}
     exposure = []
+    if p.get("blend") and not p.get("defense"):
+        raise ValueError("动态组合需要 T 和 U 的完整信号")
     enhanced = "quality" in p
     experiments = (
         {t: quality.plans(p, t, frame) for t, frame in signals.items()}
@@ -272,14 +275,21 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             if p.get("defense"):
                 extra += defense.BOOKS
                 stopped += defense.BOOKS
+                if p.get("blend"):
+                    extra += blend.BOOKS
+                    stopped += blend.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
-        controller = defense.Controller(name, states) if name in defense.BOOKS else None
+        controller = (
+            defense.Controller(name, states)
+            if name in (*defense.BOOKS, *blend.BOOKS)
+            else None
+        )
         if name in allocation.BOOKS:
             plans = {t: pair[0][name] for t, pair in mix.items()}
         elif name in extra:
             plans = {
-                t: pair[0]["T" if controller else name]
+                t: pair[0]["T" if name in defense.BOOKS else name]
                 for t, pair in experiments.items()
             }
         elif name in ("I", "J"):
@@ -520,8 +530,16 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         final_scores = quality.score(p, len(dates) - 1, frame)[0]
         newest = style.tilt(p, len(dates) - 1, final_scores)
         if "guidance" in p:
+            current = outlook.plans(p, len(dates) - 1, final_scores)
+            if p.get("blend"):
+                extensions["blend"] = blend.report(
+                    blend.plans(p, len(dates) - 1, current[0]["T"]),
+                    [v[1].pop("blend") for v in experiments.values()],
+                    paths,
+                    protection["U"]["history"],
+                )
             extensions["outlook"] = outlook.report(
-                outlook.plans(p, len(dates) - 1, final_scores),
+                current,
                 [v[1].pop("outlook") for v in experiments.values()],
             )
         extensions["style"] = style.report(
@@ -695,6 +713,14 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "blend" in result:
+        for field, filename in (
+            ("history", "blend.csv"),
+            ("picks", "blend_candidates.csv"),
+        ):
+            pd.DataFrame(result["blend"][field]).to_csv(
+                out / filename, index=False, encoding="utf-8-sig"
+            )
     if "defense" in result:
         pd.DataFrame(
             [
