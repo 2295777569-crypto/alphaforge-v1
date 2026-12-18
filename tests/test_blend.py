@@ -140,43 +140,49 @@ class Rules(unittest.TestCase):
                 )
 
 
+def prepare_blend():
+    p = dual.prepare(dual.demo(days=341, count=60))
+    dates = p["close"].index
+    codes = p["close"].columns
+    rank = np.arange(len(codes))
+    fin = pd.DataFrame(
+        dict(
+            code=codes,
+            asof=dates[300] - pd.DateOffset(days=450),
+            release=dates[299],
+            YSTZ=rank,
+            SJLTZ=rank,
+            roe=rank,
+            BPS=1.0,
+            PARENT_NETPROFIT=rank,
+            DEDUCT_BASIC_EPS=rank,
+            MGJYXJJE=rank,
+        )
+    )
+    flows = pd.concat(
+        [
+            pd.DataFrame(dict(code=codes, asof=dates[t - 2], flow=rank / 100))
+            for t in quality.signal_positions(dates, 20)
+        ]
+    )
+    p.update(
+        quality=(fin, flows),
+        style=(
+            flows.assign(cap=1 + flows.flow, TOTAL_MARKET_CAP=2.0),
+            pd.Series(100.0, index=dates),
+        ),
+        guidance=pd.DataFrame(
+            dict(code=codes, notice=dates[298], period=dates[299], growth=rank)
+        ),
+        defense=True,
+    )
+    return p
+
+
 class Integration(unittest.TestCase):
     def test_old_paths_and_signal_alignment(self):
-        p = dual.prepare(dual.demo(days=341, count=60))
+        p = prepare_blend()
         dates = p["close"].index
-        codes = p["close"].columns
-        rank = np.arange(len(codes))
-        fin = pd.DataFrame(
-            dict(
-                code=codes,
-                asof=dates[300] - pd.DateOffset(days=450),
-                release=dates[299],
-                YSTZ=rank,
-                SJLTZ=rank,
-                roe=rank,
-                BPS=1.0,
-                PARENT_NETPROFIT=rank,
-                DEDUCT_BASIC_EPS=rank,
-                MGJYXJJE=rank,
-            )
-        )
-        flows = pd.concat(
-            [
-                pd.DataFrame(dict(code=codes, asof=dates[t - 2], flow=rank / 100))
-                for t in quality.signal_positions(dates, 20)
-            ]
-        )
-        p.update(
-            quality=(fin, flows),
-            style=(
-                flows.assign(cap=1 + flows.flow, TOTAL_MARKET_CAP=2.0),
-                pd.Series(100.0, index=dates),
-            ),
-            guidance=pd.DataFrame(
-                dict(code=codes, notice=dates[298], period=dates[299], growth=rank)
-            ),
-            defense=True,
-        )
         base = research.run(p)
         p["blend"] = True
         r = research.run(p)

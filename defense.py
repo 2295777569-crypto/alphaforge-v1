@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 import blend
+import sector_cycle
 
 BOOKS = ("U", "V", "W")
 
@@ -68,9 +69,11 @@ class Controller:
     def signal(self, t, nav, rebalance):
         state = self.states[t]
         dd = nav[-1] / max(nav[-120:]) - 1
-        if self.book in blend.BOOKS:
+        if self.book in (*blend.BOOKS, *sector_cycle.BOOKS):
             b = state["breadth"]
             cap = b + (1 - b) * budget("U", state["votes"], dd)
+            if self.book in sector_cycle.GUARDED and state["guard"]:
+                cap = min(cap, 0.10)
         else:
             cap = budget(self.book, state["votes"], dd)
         trim = self.actual > (cap + 0.02 if cap else 0)

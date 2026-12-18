@@ -11,6 +11,7 @@ import pandas as pd
 
 import allocation
 import blend
+import sector_cycle
 import defense
 import quality
 import outlook
@@ -242,6 +243,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     stress_cases = {}
     rotations = {t: rotation_plan(p, t, frame) for t, frame in signals.items()}
     exposure = []
+    if p.get("sector_rotation") and not p.get("blend"):
+        raise ValueError("行业轮动需要完整的 QF 组数据")
     if p.get("blend") and not p.get("defense"):
         raise ValueError("动态组合需要 T 和 U 的完整信号")
     enhanced = "quality" in p
@@ -259,6 +262,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         defense.environments(p, start)
         if p.get("defense") or "allocation" in p
         else None
+    )
+    guarded_states = (
+        sector_cycle.environments(p, states) if p.get("sector_rotation") else None
     )
     mix = allocation.rolling(p, signals, ic, states) if "allocation" in p else {}
     if mix:
@@ -278,11 +284,16 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 if p.get("blend"):
                     extra += blend.BOOKS
                     stopped += blend.BOOKS
+        if guarded_states:
+            extra += sector_cycle.BOOKS
+            stopped += sector_cycle.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
         controller = (
-            defense.Controller(name, states)
-            if name in (*defense.BOOKS, *blend.BOOKS)
+            defense.Controller(
+                name, guarded_states if name in sector_cycle.GUARDED else states
+            )
+            if name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS)
             else None
         )
         if name in allocation.BOOKS:
@@ -431,7 +442,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     cash0,
                     bps,
                     bands if name in stop_books else None,
-                    defense.Controller(name, states) if controller else None,
+                    defense.Controller(name, controller.states) if controller else None,
                 )
                 for bps in (5, 10, 20)
             )
@@ -532,8 +543,16 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         if "guidance" in p:
             current = outlook.plans(p, len(dates) - 1, final_scores)
             if p.get("blend"):
+                blended = blend.plans(p, len(dates) - 1, current[0]["T"])
+                if guarded_states:
+                    extensions["sectorCycle"] = sector_cycle.report(
+                        sector_cycle.plans(p, len(dates) - 1, blended[0]["QF"]),
+                        [v[1].pop("sectorCycle") for v in experiments.values()],
+                        paths,
+                        protection["DR"]["history"],
+                    )
                 extensions["blend"] = blend.report(
-                    blend.plans(p, len(dates) - 1, current[0]["T"]),
+                    blended,
                     [v[1].pop("blend") for v in experiments.values()],
                     paths,
                     protection["U"]["history"],
@@ -713,6 +732,11 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "sectorCycle" in result:
+        for key in ("history", "sectors", "picks"):
+            pd.DataFrame(result["sectorCycle"][key]).to_csv(
+                out / f"rotation_{key}.csv", index=False, encoding="utf-8-sig"
+            )
     if "blend" in result:
         for field, filename in (
             ("history", "blend.csv"),

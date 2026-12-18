@@ -1,4 +1,29 @@
-# AlphaForge V4.1 · T / U 动态组合与基本面
+# AlphaForge V4.2 · 行业轮动与双指数防御
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V42_REPORT.html)　·　[五组回测、逐年收益与防御区间](V42_RESULTS.md)　·　[回测前固定的规则](V42_PROTOCOL.md)
+
+**防御在 2022 年减少了亏损，也错过了部分反弹。** 510300 长周期里，同一套行业和风格排名加上防御后，2022 年收益从 −23.92% 改善至 −7.65%，2024 年却从 +1.21% 降至 −7.17%。防御组 DR 全期年化 5.53%，最大回撤 27.86%，未达到年化 20% 和最大回撤不超过 15% 的目标。默认 E 组保持不变。
+
+### 如何使用 V4.2
+
+下载报告后用浏览器直接打开。橙色带标记防御执行日，展开“防御区间”可查看每一段的得失。要生成最新研究报告，可双击 `AlphaForge.cmd` 或在安装依赖后使用命令行。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 25 → 1 | `python market.py --scope rotation` |
+| 510500 固定 | 2 → 26 → 1 | `python market.py --scope rotation500` |
+| 510300 长周期 | 2 → 27 → 1 | `python market.py --scope rotation-cycle` |
+| 512100 子集 | 2 → 28 → 1 | `python market.py --scope rotation-test` |
+
+已有完整 V4.1 同范围缓存时，可加 `--offline` 回放。首次获取数据需要联网。打开 `output/v42/sina/<范围>/index.html` 的“轮动与避险”页查看行业排名、风格信号和防御切换日期。
+
+- 比较 QF → SR → SZ，查看行业轮动、大小盘确认的增量效果。
+- 比较 SZ → DR、QF → GD，查看同一防御规则对两种选股方式的影响。
+- `rotation_history.csv` 记录历史调仓信号，`rotation_sectors.csv` 和 `rotation_picks.csv` 记录最新行业与候选排名。`defense.csv` 中的 DR、GD 行可核对每日指数偏离、仓位预算及实际仓位。
+
+![双指数防御期间的五组回撤对照](assets/v42-preview.png)
+
+## AlphaForge V4.1 · T / U 动态组合与基本面
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V41_REPORT.html)　·　[五组回测与交易成本](V41_RESULTS.md)　·　[回测前固定的规则](V41_PROTOCOL.md)
 
