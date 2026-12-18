@@ -125,6 +125,33 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("sectorCycle"):
+        cycle = d["sectorCycle"]
+        signal = cycle["latest"]
+        next_day = d["defense"]["books"]["DR"]["latest"]
+        state = "防御" if next_day["guard"] else "常态"
+        lines += [
+            "",
+            "## 行业轮动与双指数防御",
+            "",
+            f"{signal['signal']} 收盘，合格行业 {signal['sectors']} 个，风格偏好为{signal['preference']}。双指数处于{state}，DR 预算 {pct(next_day['budget'])}，计划{next_day['action']}。尚未执行。",
+            f"全期共有 {cycle['guardDays']} 个执行日对应前一日防御信号。防御日收益包含信号发出后到成交前的涨跌。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 防御日收益 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for key, label in (
+            ("QF", "扣非盈利"),
+            ("SR", "行业轮动"),
+            ("SZ", "风格确认"),
+            ("DR", "轮动防御"),
+            ("GD", "原组防御"),
+        ):
+            row = d["stats"][key]
+            out = test["metrics"][key]["annual"] if test else None
+            lines.append(
+                f"| {key} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(cycle['guardReturns'][key])} |"
+            )
     if d.get("blend"):
         data = d["blend"]
         latest = d["defense"]["books"]["TU"]["latest"]

@@ -1,4 +1,4 @@
-"""V4.1 daily update and research. Never load V1 pickle files or account state."""
+"""V4.2 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -51,6 +51,10 @@ SCOPE = {
     "blend500": "510500 ETF 固定名单 · T/U 与基本面",
     "blend-cycle": "510300 ETF 长周期 · T/U 与基本面",
     "blend-test": "512100 ETF 子集 · T/U 与基本面",
+    "rotation": "510300 ETF 滚动名单 · 行业轮动与避险",
+    "rotation500": "510500 ETF 固定名单 · 行业轮动与避险",
+    "rotation-cycle": "510300 ETF 长周期 · 行业轮动与避险",
+    "rotation-test": "512100 ETF 子集 · 行业轮动与避险",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -375,15 +379,24 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
-    blend = scope in ("blend", "blend500", "blend-cycle", "blend-test")
+    rotation = scope in ("rotation", "rotation500", "rotation-cycle", "rotation-test")
+    blend = rotation or scope in ("blend", "blend500", "blend-cycle", "blend-test")
     defensive = blend or scope in ("defense", "defense500", "defense-cycle")
-    long_window = scope in ("cycle", "defense-cycle", "mix-cycle", "blend-cycle")
+    long_window = scope in (
+        "cycle",
+        "defense-cycle",
+        "mix-cycle",
+        "blend-cycle",
+        "rotation-cycle",
+    )
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    if blend:
+    if rotation:
+        version = "v42"
+    elif blend:
         version = "v41"
     elif mix:
         version = "v40"
@@ -399,6 +412,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "defense500",
         "mix500",
         "blend500",
+        "rotation500",
     )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
@@ -411,6 +425,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "defense": " · 组合防御",
             "mix": " · 动态双组合",
             "blend": " · T/U 与基本面",
+            "rotation": " · 行业轮动与避险",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -434,7 +449,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             )
             if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
-            if scope in ("mix-test", "blend-test"):
+            if scope in ("mix-test", "blend-test", "rotation-test"):
                 default_dir = history.BUILTIN.with_name("history1000")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
@@ -490,7 +505,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         prepared["external_test"] = scope == "mix-test"
     if blend:
         prepared["blend"] = True
+    if rotation:
+        prepared["sector_rotation"] = True
     result = run(prepared)
+    if rotation:
+        data42 = result["sectorCycle"]
+        audit["sectorCycle"] = dict(
+            latest=data42["latest"],
+            signals=data42["history"],
+            guardDays=data42["guardDays"],
+        )
     if blend:
         audit["blend"] = dict(
             latest=result["blend"]["latest"], signals=result["blend"]["history"]
@@ -571,7 +595,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         if scope == "mix-test":
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息。冻结检验在初始学习段后另从空仓开始。"
-        if scope == "blend-test":
+        if scope in ("blend-test", "rotation-test"):
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
@@ -668,7 +692,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V4.1 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V4.2 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -689,12 +713,13 @@ def main():
         "defense",
         "mix",
         "blend",
+        "rotation",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix 或 blend"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend 或 rotation"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V4.1  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V4.2  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [
