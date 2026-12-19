@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V4.4 · 策略研究</title>
+<title>AlphaForge V4.5 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -53,11 +53,11 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
 @media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V4.4</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V4.5</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
 <main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="trend" aria-pressed="true">轮动验证</button><button id="learnTab" data-view="learn" aria-pressed="false" hidden>滚动学习</button><button id="recoverTab" data-view="recover" aria-pressed="false" hidden>反转与补仓</button><button id="cycleTab" data-view="cycle" aria-pressed="false" hidden>轮动与避险</button><button id="blendTab" data-view="blend" aria-pressed="false" hidden>T/U 与基本面</button><button id="mixTab" data-view="mix" aria-pressed="false" hidden>动态双组合</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button id="focusTab" data-view="focus" aria-pressed="false" hidden>前八名与换手</button><button id="learnTab" data-view="learn" aria-pressed="false" hidden>滚动学习</button><button id="recoverTab" data-view="recover" aria-pressed="false" hidden>反转与补仓</button><button id="cycleTab" data-view="cycle" aria-pressed="false" hidden>轮动与避险</button><button id="blendTab" data-view="blend" aria-pressed="false" hidden>T/U 与基本面</button><button id="mixTab" data-view="mix" aria-pressed="false" hidden>动态双组合</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
 </div>
 <div id="mix" class="view" hidden>
 <div class="row research-controls"><h2>动态因子与 Alpha / Beta 配比</h2>
@@ -76,6 +76,24 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 <small>近 20 日和 60 日指数收益差均为正时偏向动量，均为负时偏向防御，方向不一时沿用 X。最新收盘信号未执行。</small></section>
 <section><h2>Z 组最新候选股</h2><div id="mixPicks" class="scroll"></div></section>
 <section><h2>滚动回测 · 单边加费后的全期累计收益</h2><div id="mixCosts" class="scroll"></div><small>各档独立计算整手数量、费用与现金。1 bp 为成交金额的 0.01%。</small></section>
+</div>
+<div id="focus" class="view" hidden>
+<div class="row research-controls"><h2>前八名、行业与仓位</h2>
+<label>区间　<select id="focusSlice"><option value="test">留出段</option><option value="full">全期</option><option value="observation">观察段</option></select></label></div>
+<div id="focusCards" class="grid kpis"></div>
+<section><div class="row"><label>净值对照　<select id="focusPlot"><option value="gain">累计收益</option><option value="drop">区间内回撤</option></select></label><small id="focusDates"></small></div>
+<div id="focusChart" class="chart"></div><div id="focusMetrics" class="scroll"></div>
+<p class="hint">FT 直接学习未来收益前 8 名。FC 加入 20% 行业景气，FR 再按市场环境调整仓位，FB 优先保留仍在 Alpha 前 12 或剩余 Beta 前 18 的持股。每组目标为 8 只 Alpha 加 12 只 Beta。</p></section>
+<section><h2>前 8 名预测 · 随后 20 日</h2><div class="scroll" id="focusHits"></div>
+<small>仅比较模型启动后已到期的信号。超额为前 8 名等权收益减候选池均值，命中率为实际收益前 8 名中选对的席位比例。未扣费，不含成交限制。FR 沿用 FC 排名，FB 另考虑实际持股。</small></section>
+<section><h2>收益与换手</h2><p id="focusNote"></p><div id="focusEffects" class="scroll"></div>
+<small>E 为原组合，MG 为 V4.4 筛选后训练。留出段从第 252 个收益日收盘起继续持有，各段回撤从分界日重算。</small></section>
+<section><div class="row"><h2>调仓记录 · FB</h2><label>筛选　<select id="focusFilter"><option value="all">全部信号</option><option value="extra">额外保留</option><option value="low">预算不超过 50%</option></select></label></div>
+<div id="focusHistory" class="scroll" style="max-height:340px"></div>
+<small>额外保留指因优先保留而进入 FB 目标、同日 FR 目标中没有的股票。选股在信号日收盘确定，成交受次日价格、整手和交易限制影响。</small></section>
+<section><h2>单边额外费用与全期累计收益</h2><div class="scroll" id="focusCosts"></div><h2>各档成本下的年化单边换手</h2><div class="scroll" id="focusTurns"></div></section>
+<section><h2>FB 末日预览 · 尚未执行</h2><p id="focusNow"></p><div id="focusChecks" class="scroll"></div><div id="focusPicks" class="scroll"></div>
+<small>趋势、广度、波动每通过一项，仓位预算从 25% 增加 25 个百分点。行业景气由营收同比、归母净利润同比和站上 60 日均线比例合成。财报至少滞后一年。</small></section>
 </div>
 <div id="learn" class="view" hidden>
 <div class="row research-controls"><h2>滚动学习与因子筛选</h2>
@@ -320,7 +338,7 @@ if(!data) el('tag').textContent='请运行 python research.py --demo 并打开�
 else render(data);
 function render(d){
  const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
- const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制',TU:'TU 动态仓位',QF:'QF 加扣非盈利',CF:'CF 再加现金流',VL:'VL 再加估值',SR:'SR 行业轮动',SZ:'SZ 风格确认',DR:'DR 轮动防御',GD:'GD 原组防御',RB:'RB 反转预算',ST:'ST 分批补仓',LT:'LT 分批与保留',LD:'LD 仅扩大保留',FA:'FA 仅筛选',ML:'ML 岭回归',MG:'MG 筛选后训练',MC:'MC 纯模型 Alpha',X:'X 动态权重',Y:'Y 风格倾斜',Z:'Z 名额切换'};
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制',TU:'TU 动态仓位',QF:'QF 加扣非盈利',CF:'CF 再加现金流',VL:'VL 再加估值',SR:'SR 行业轮动',SZ:'SZ 风格确认',DR:'DR 轮动防御',GD:'GD 原组防御',RB:'RB 反转预算',ST:'ST 分批补仓',LT:'LT 分批与保留',LD:'LD 仅扩大保留',FA:'FA 仅筛选',ML:'ML 岭回归',MG:'MG 筛选后训练',MC:'MC 纯模型 Alpha',FT:'FT 前八名',FC:'FC 加行业',FR:'FR 调仓位',FB:'FB 保留持股',X:'X 动态权重',Y:'Y 风格倾斜',Z:'Z 名额切换'};
  const table=(id,head,rows)=>{
    const t=document.createElement('table');el(id).replaceChildren(t);
    [head,...rows].forEach((row,i)=>{
@@ -337,7 +355,7 @@ function render(d){
  }
  el('kind').textContent=el('tag').textContent;
  const ref=el('ref');
- for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC']){
+ for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC','FT','FC','FR','FB']){
    if(d.paths[k])ref.add(new Option(names[k]||k,k));
  }
  const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
@@ -362,7 +380,7 @@ function render(d){
      grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
  }
  const paths=Object.entries(d.paths);
- const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',TU:'#7e46ac',QF:'#b14665',CF:'#6d6937',VL:'#007669',SR:'#1c5ac7',SZ:'#b35d0b',DR:'#007669',GD:'#7850a8',RB:'#b35d0b',ST:'#2456c7',LT:'#803f9c',LD:'#ac385b',FA:'#b35d0b',ML:'#803f9c',MG:'#007669',MC:'#ac385b',X:'#1761bc',Y:'#ab5a08',Z:'#007869',基准:'#71829c'};
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',TU:'#7e46ac',QF:'#b14665',CF:'#6d6937',VL:'#007669',SR:'#1c5ac7',SZ:'#b35d0b',DR:'#007669',GD:'#7850a8',RB:'#b35d0b',ST:'#2456c7',LT:'#803f9c',LD:'#ac385b',FA:'#b35d0b',ML:'#803f9c',MG:'#007669',MC:'#ac385b',FT:'#2456c7',FC:'#ae5509',FR:'#803f9c',FB:'#007669',X:'#1761bc',Y:'#ab5a08',Z:'#007869',基准:'#71829c'};
  const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','I','J','基准'].includes(k)]))},
    xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
    series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
@@ -405,7 +423,7 @@ function render(d){
    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  };
  const select=document.querySelector('.watch');
- for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC'])if(d.paths[key])select.add(new Option(names[key],key));
+ for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC','FT','FC','FR','FB'])if(d.paths[key])select.add(new Option(names[key],key));
  const target=d.target;
  const gChart=draw('goalChart',{});
  select.onchange=()=>{
@@ -690,6 +708,34 @@ function render(d){
    el('learnNow').textContent=study.latest.signal+' 收盘 · 研究组合，默认 E 组不变。';
    table('learnPicks',['代码','行业','类别','对应分数','目标权重'],study.picks.map(v=>[v.code,v.industry,v.side,decimal(v[v.side]),pct(v.weight)]));
  }
+ if(d.focus){
+   document.querySelector('main h1').textContent='前八名、行业与仓位';
+   el('focusTab').hidden=false;
+   const f=d.focus,z=f.latest,books=['FT','FC','FR','FB'],all=['E','MG',...books];
+   comparisonPanel('focus',books);
+   table('focusHits',['排名','期数','平均超额','正超额占比','命中率'],['E','MG','FT','FC'].map(k=>{
+     const v=f.summary[k];return [names[k],v.n,signed(v.spread),pct(v.positive),pct(v.hit)];
+   }));
+   const turnover=k=>d.stats[k].turnover*252/report.full.days;
+   el('focusNote').textContent='FB 在 '+f.history.filter(v=>v.extra.length).length+' 次调仓中额外保留了原有持股。相对 FR，年化单边换手变化 '+pp(turnover('FB')-turnover('FR'))+'。';
+   table('focusEffects',['组合','全期年化','最大回撤','留出年化','留出回撤','年化单边换手'],all.map(k=>[
+     names[k],signed(d.stats[k].annual),pct(d.stats[k].drawdown),signed(report.test?.metrics[k].annual),
+     pct(report.test?.metrics[k].drawdown),pct(turnover(k))]));
+   const filter=el('focusFilter');
+   filter.onchange=()=>{
+     const rows=f.history.filter(v=>filter.value==='all'||(filter.value==='extra'?v.extra.length:v.budget<=0.5));
+     table('focusHistory',['信号日','标签截至','有效行业','环境通过','预算','目标仓位','保留数','额外保留代码'],rows.reverse().map(v=>[
+       v.signal,v.asOf||'—',v.sectors,v.votes+'/3',pct(v.budget),pct(v.target),v.retained,v.extra.join('、')||'—']));
+   };
+   filter.onchange();
+   table('focusCosts',['单边附加成本',...all],d.stress.E.map((v,i)=>[v.bps+' bp',...all.map(k=>signed(d.stress[k][i].total))]));
+   table('focusTurns',['单边附加成本',...books],d.stress.FB.map((v,i)=>[v.bps+' bp',...books.map(k=>pct(d.stress[k][i].turnover*252/report.full.days))]));
+   el('focusNow').textContent=z.signal+' 收盘 · '+z.sectors+' 个有效行业 · 仓位预算 '+pct(z.budget)+' · '+(Object.keys(z.coefficients).length?'模型生效':'沿用 E 排名');
+   table('focusChecks',['条件','观测值','通过标准','结果'],[
+     ['中证 500 偏离 120 日均线',signed(z.trend),'> 0'],['广度',pct(z.breadth),'≥ 50%'],['20 日年化波动',pct(z.volatility),'≤ '+pct(z.ceiling)]
+   ].map((row,i)=>[...row,z.checks[i]?'通过':'未通过']));
+   table('focusPicks',['代码','行业','类别','行业景气','原持股','目标权重'],f.picks.map(v=>[v.code,v.industry,v.side,fmt(v.climate),v.retained?'是':'否',pct(v.weight)]));
+ }
  if(d.recovery){
    document.querySelector('main h1').textContent='反转与分批恢复';
    el('recoverTab').hidden=false;
@@ -814,7 +860,8 @@ function render(d){
      resize();
    };
  }
- if(d.learning)el('learnTab').click();
+ if(d.focus)el('focusTab').click();
+ else if(d.learning)el('learnTab').click();
  else if(d.recovery)el('recoverTab').click();
  else if(d.sectorCycle)el('cycleTab').click();
  else if(d.blend)el('blendTab').click();

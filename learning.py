@@ -120,7 +120,7 @@ def top_spread(score, outcome):
     return None
 
 
-def rolling(p, signals, latest):
+def rolling(p, signals, latest, *, study=None):
     close = p["close"]
     dates = close.index
     batches = deque(maxlen=LOOKBACK)
@@ -135,6 +135,8 @@ def rolling(p, signals, latest):
             if batch is None:
                 continue
             batches.append(batch)
+            if study is not None:
+                study.observe(batch, signals[prev], outcome)
             if forecasts is not None:
                 evaluations.append(
                     dict(
@@ -150,6 +152,8 @@ def rolling(p, signals, latest):
                 )
         frame = latest if t == last else signals[t]
         scores, row = decide(frame, batches, dates, t)
+        if study is not None:
+            study.decide(t, frame, scores, row, t == last)
         screened = frame.assign(Alpha=scores["MG"])
         if t == last:
             picks = portfolio(screened, "E", 0)

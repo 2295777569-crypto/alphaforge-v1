@@ -14,6 +14,7 @@ import blend
 import sector_cycle
 import recovery
 import learning
+import focus
 import defense
 import quality
 import outlook
@@ -165,27 +166,42 @@ def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
 
 
 def stress(
-    p, plans, start, cash0, extra_bps, bands=None, controller=None, *, capture=False
+    p,
+    plans,
+    start,
+    cash0,
+    extra_bps,
+    bands=None,
+    controller=None,
+    *,
+    capture=False,
+    track_turnover=False,
 ):
     """Re-execute identical signals, recomputing affordability, lots and fees."""
     if controller and bands is None:
         raise ValueError("防御回放需要单股止损阈值")
     held, cash, fees = {}, cash0, 0.0
+    turnover = 0.0
     nav = [1.0]
     stops = style.Stops(bands) if bands is not None else None
     for i in range(start + 1, len(p["close"])):
+        plan = plans.get(i - 1)
+        if isinstance(plan, focus.Buffer):
+            plan = plan.select(held)
         cash = settle(p, i, held, cash)
         if stops is not None:
             signal = (
                 controller.signal(i - 1, nav, i - 1 in plans) if controller else None
             )
-            cash, paid, _ = stop_day(
+            cash, paid, change = stop_day(
                 p, i, plans.get(i - 1), held, cash, stops, extra_bps, signal
             )
             fees += paid
+            turnover += change
         elif i - 1 in plans:
-            cash, paid, _ = execute(p, i, plans[i - 1], held, cash, extra_bps)
+            cash, paid, change = execute(p, i, plan, held, cash, extra_bps)
             fees += paid
+            turnover += change
         px = p["close"].iloc[i]
         value = cash + sum(px[k] * n for k, n in held.items())
         if not np.isfinite(value):
@@ -200,6 +216,8 @@ def stress(
         drawdown=(nav / np.maximum.accumulate(nav) - 1).min(),
         fees=fees,
     )
+    if track_turnover:
+        result["turnover"] = turnover
     if capture:
         result["nav"] = nav.tolist()
         result["unpriced"] = [code for code in held if p["volume"].iloc[-1][code] == 0]
@@ -270,8 +288,15 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     parts = {}
     frame = scores(p, len(dates) - 1, contributions=parts)
     extra = ("K", "L", "M") if enhanced else ()
-    if p.get("learning"):
-        learned, learning_report = learning.rolling(p, signals, frame)
+    trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
+    study = None
+    if "focus" in p:
+        risks = {t: v[2] for t, v in rotations.items()}
+        risks[len(dates) - 1] = trend_risk
+        study = focus.Study(p, risks)
+        extra += focus.BOOKS
+    if p.get("learning") or study:
+        learned, learning_report = learning.rolling(p, signals, frame, study=study)
         extra += learning.BOOKS
     styled = enhanced and "style" in p
     stop_books = {}
@@ -324,7 +349,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in learning.BOOKS:
+        if name in focus.BOOKS:
+            plans = {t: books[name] for t, books in study.plans.items()}
+        elif name in learning.BOOKS:
             plans = {t: choices[name] for t, choices in learned.items()}
         elif name in allocation.BOOKS:
             plans = {t: pair[0][name] for t, pair in mix.items()}
@@ -363,6 +390,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     sector = g * (peer - market) if np.isfinite(peer) else 0.0
                     specific = p["ret"].at[dates[i], s] - systematic - sector
                     attribution[:3] += prior * np.array([systematic, sector, specific])
+            if name == "FB" and i - 1 in plans:
+                buffered = plans[i - 1].select(held)
+                study.record(i - 1, held, buffered)
             swaps = p.get("swaps", {}).get(dates[i], ())
             if name == "E" and swaps:
                 px = p["close"].iloc[i]
@@ -384,7 +414,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 fees += cost
                 turn += change
             elif i - 1 in signals:
-                plan = plans[i - 1]
+                plan = buffered if name == "FB" else plans[i - 1]
                 if name == "E":
                     old, previous_cash = held.copy(), cash
                 cash, cost, change = execute(p, i, plan, held, cash)
@@ -456,7 +486,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 if p["volume"].iloc[-1][code] == 0
             }
         if name in ("B", "E", "H", "I", "J", *extra) or (
-            (enhanced or p.get("learning")) and name == "C"
+            (enhanced or p.get("learning") or study) and name == "C"
         ):
             stress_cases[name] = [
                 dict(
@@ -466,6 +496,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fees=fees,
                 )
             ]
+            if name in focus.BOOKS:
+                stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
                     p,
@@ -475,9 +507,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     bps,
                     bands if name in stop_books else None,
                     defense.Controller(name, controller.states) if controller else None,
+                    track_turnover=name in focus.BOOKS,
                 )
                 for bps in (5, 10, 20)
             )
+        if name == "FB":
+            focus_report = study.report(held)
         if name == "E":
             last_held = held.copy()
             last_cash = cash
@@ -508,7 +543,6 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         "H",
         p["timing"].votes.iloc[-1],
     )
-    trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
     trend_rows = trend_i.assign(scaled=trend_j.weight).reset_index(names="code")
     codes = list(latest.index)
     corr = p["ret"].iloc[-60:][codes].corr().fillna(0)
@@ -540,7 +574,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
-    if p.get("learning"):
+    if study:
+        extensions["focus"] = focus_report
+    if p.get("learning") or study:
         extensions["learning"] = learning_report
     if mix:
         extensions["allocation"] = allocation.report(
@@ -766,6 +802,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "focus" in result:
+        focus.export(result["focus"], out)
     if "learning" in result:
         learning.export(result["learning"], out)
     if "recovery" in result:

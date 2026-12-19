@@ -133,7 +133,8 @@ class LearningTests(unittest.TestCase):
 
     def test_market_options_and_export(self):
         self.assertEqual(
-            list(market.SCOPE)[32:], ["learn", "learn500", "learn-cycle", "learn-test"]
+            list(market.SCOPE)[32:36],
+            ["learn", "learn500", "learn-cycle", "learn-test"],
         )
         p = dual.prepare(dual.demo(days=481, count=60))
         p["learning"] = True

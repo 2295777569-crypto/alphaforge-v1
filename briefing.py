@@ -125,6 +125,30 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("focus"):
+        f = d["focus"]
+        z = f["latest"]
+        lines += [
+            "",
+            "## 前八名、行业与仓位",
+            "",
+            f"{z['signal']} 收盘，{z['sectors']} 个有效行业，环境条件通过 {z['votes']}/3 项。FB 预算 {pct(z['budget'])}，预览尚未执行。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 年化单边换手 | 前八名平均超额 |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for k in ("E", "MG", "FT", "FC", "FR", "FB"):
+            a = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            turn = a["turnover"] * 252 / d["validation"]["full"]["days"]
+            spread = f["summary"].get(k, {}).get("spread")
+            lines.append(
+                f"| {k} | {pct(a['annual'])} | {pct(a['drawdown'])} | {pct(out)} | {pct(turn)} | {pct(spread)} |"
+            )
+        lines += [
+            "",
+            "FT 学习前八名，FC 加行业景气，FR 调整仓位，FB 优先保留持股。前八名平均超额按随后 20 日相对候选池的等权收益计算，未扣费用。",
+        ]
     if d.get("learning"):
         study = d["learning"]
         latest = study["latest"]
