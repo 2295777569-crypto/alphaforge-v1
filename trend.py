@@ -5,6 +5,7 @@ import pandas as pd
 
 import blend
 import sector_cycle
+import recovery
 from dual import RISK
 from validation import periods
 
@@ -106,6 +107,8 @@ def validation_report(paths):
         books += blend.BOOKS
     if "DR" in paths:
         books += sector_cycle.BOOKS
+    if "LT" in paths:
+        books += recovery.BOOKS
     if "Z" in paths:
         books += ("H", "X", "Y", "Z")
     series = {k: paths[k] for k in books}

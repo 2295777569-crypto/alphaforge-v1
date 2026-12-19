@@ -5,6 +5,7 @@ import pandas as pd
 
 import blend
 import sector_cycle
+import recovery
 
 BOOKS = ("U", "V", "W")
 
@@ -69,15 +70,24 @@ class Controller:
     def signal(self, t, nav, rebalance):
         state = self.states[t]
         dd = nav[-1] / max(nav[-120:]) - 1
-        if self.book in (*blend.BOOKS, *sector_cycle.BOOKS):
+        if self.book in (*blend.BOOKS, *sector_cycle.BOOKS, *recovery.BOOKS):
             b = state["breadth"]
             cap = b + (1 - b) * budget("U", state["votes"], dd)
-            if self.book in sector_cycle.GUARDED and state["guard"]:
+            if self.book in (*sector_cycle.GUARDED, "LD") and state["guard"]:
                 cap = min(cap, 0.10)
+            elif self.book in recovery.RESPONSIVE and state["guard"]:
+                cap = min(cap, state["stage"] / 100)
         else:
             cap = budget(self.book, state["votes"], dd)
         trim = self.actual > (cap + 0.02 if cap else 0)
         action = "调仓" if rebalance else "减仓" if trim else "维持"
+        if (
+            not rebalance
+            and self.book in recovery.STAGED
+            and state["upgrade"]
+            and self.actual < cap - 0.02
+        ):
+            action = "补仓"
         return dict(
             **state,
             book=self.book,

@@ -12,6 +12,7 @@ import pandas as pd
 import allocation
 import blend
 import sector_cycle
+import recovery
 import defense
 import quality
 import outlook
@@ -50,7 +51,7 @@ def settle(p, i, held, cash, loadings=None):
     return cash
 
 
-def execute(p, i, plan, held, cash, extra_bps=0, *, trim=False):
+def execute(p, i, plan, held, cash, extra_bps=0, *, trim=False, buy_only=False):
     """T+1 close. Sell first; locked inventory uses both cash and exposure headroom."""
 
     def charge(amount, side):
@@ -70,7 +71,7 @@ def execute(p, i, plan, held, cash, extra_bps=0, *, trim=False):
         if pd.notna(prices[s])
     }
     turnover = fees = 0.0
-    for s, q in list(held.items()):
+    for s, q in ([] if buy_only else list(held.items())):
         sell = max(0, q - target.get(s, 0))
         if sell and p["sellable"].iat[i, prices.index.get_loc(s)]:
             amount = sell * prices[s]
@@ -82,6 +83,8 @@ def execute(p, i, plan, held, cash, extra_bps=0, *, trim=False):
             if not held[s]:
                 del held[s]
     for s, q in target.items():
+        if buy_only and s not in held:
+            continue
         if not p["buyable"].iat[i, prices.index.get_loc(s)]:
             continue
         used = sum(prices[k] * n for k, n in held.items() if industry[k] == industry[s])
@@ -132,7 +135,12 @@ def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
         # Use yesterday's actual inventory before today's swaps or stop fills.
         plan = plan.select(stops.previous, stops.pending)
     cash, fees, turn, blocked = stops.before_trade(p, i, held, cash, extra_bps)
-    if signal is not None:
+    adding = signal is not None and signal["action"] == "补仓"
+    if adding:
+        plan = recovery.top_up(
+            held, stops.previous, blocked, p["eligible"].iloc[i - 1], signal["budget"]
+        )
+    elif signal is not None:
         plan = defense.target(plan, signal, held, p["close"].iloc[i], cash)
     if plan is not None:
         if blocked:
@@ -145,7 +153,10 @@ def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
             cash,
             extra_bps,
             trim=signal is not None and signal["action"] == "减仓",
+            buy_only=adding,
         )
+        if adding:
+            signal["bought"] = float(2 * turnover)
         fees += paid
         turn += turnover
     stops.observe(p, i, held)
@@ -243,6 +254,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     stress_cases = {}
     rotations = {t: rotation_plan(p, t, frame) for t, frame in signals.items()}
     exposure = []
+    if p.get("recovery") and not p.get("sector_rotation"):
+        raise ValueError("反转实验需要 DR 防御组")
     if p.get("sector_rotation") and not p.get("blend"):
         raise ValueError("行业轮动需要完整的 QF 组数据")
     if p.get("blend") and not p.get("defense"):
@@ -266,6 +279,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     guarded_states = (
         sector_cycle.environments(p, states) if p.get("sector_rotation") else None
     )
+    recovery_states = (
+        recovery.environments(p, guarded_states) if p.get("recovery") else None
+    )
+    if recovery_states:
+        for books, _ in experiments.values():
+            books.update(recovery.plans(books["DR"]))
     mix = allocation.rolling(p, signals, ic, states) if "allocation" in p else {}
     if mix:
         extra += allocation.BOOKS
@@ -287,15 +306,18 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         if guarded_states:
             extra += sector_cycle.BOOKS
             stopped += sector_cycle.BOOKS
+        if recovery_states:
+            extra += recovery.BOOKS
+            stopped += recovery.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
     for name in [*V3["portfolios"], "I", "J", *extra]:
-        controller = (
-            defense.Controller(
-                name, guarded_states if name in sector_cycle.GUARDED else states
-            )
-            if name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS)
-            else None
-        )
+        controller = None
+        if name in recovery.RESPONSIVE:
+            controller = defense.Controller(name, recovery_states)
+        elif name in (*sector_cycle.GUARDED, "LD"):
+            controller = defense.Controller(name, guarded_states)
+        elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
+            controller = defense.Controller(name, states)
         if name in allocation.BOOKS:
             plans = {t: pair[0][name] for t, pair in mix.items()}
         elif name in extra:
@@ -533,6 +555,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             }
             check["benchmark"] = float(bench.iloc[-1] / bench.loc[dates[anchor]] - 1)
             extensions["allocation"]["frozen"] = check
+    if recovery_states:
+        extensions["recovery"] = recovery.report(protection, paths)
     if protection:
         extensions["defense"] = dict(
             books=protection, referenceAverage=float(np.mean(reference_exposure))
@@ -732,6 +756,29 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "recovery" in result:
+        records = result["defense"]["books"]
+        pd.DataFrame(
+            [
+                v
+                for k in recovery.STAGED
+                for v in records[k]["history"]
+                if v["action"] == "补仓"
+            ],
+            columns=[
+                "book",
+                "signal",
+                "executed",
+                "stage",
+                "budget",
+                "before",
+                "actual",
+                "bought",
+                "breadth",
+                "mid20",
+                "large20",
+            ],
+        ).to_csv(out / "recovery_buys.csv", index=False, encoding="utf-8-sig")
     if "sectorCycle" in result:
         for key in ("history", "sectors", "picks"):
             pd.DataFrame(result["sectorCycle"][key]).to_csv(

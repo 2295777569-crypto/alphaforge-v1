@@ -1,4 +1,30 @@
-# AlphaForge V4.2 · 行业轮动与双指数防御
+# AlphaForge V4.3 · 反转识别、分批补仓与持仓保留
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V43_REPORT.html)　·　[五组回测、补仓时点与交易成本](V43_RESULTS.md)　·　[回测前固定的规则](V43_PROTOCOL.md)
+
+**把原持股的优先保留范围从前 30 名放宽到前 40 名，在五个样本中都降低了换手。** 分批补仓对反弹有帮助，但效果不稳定。510300 长周期中，2024 年 9 月 23 日到 10 月 9 日，分批补仓组上涨 2.11%，原防御组上涨 1.16%。全期年化分别为 5.24% 和 5.53%。没有新组合同时达到年化 20% 和最大回撤不超过 15% 的目标。默认 E 组不变。
+
+### 如何使用 V4.3
+
+下载单页报告后直接用浏览器打开。切换“实际仓位”可对照分批补仓与常规调仓，橙色带标记反转阶段。展开“2024 年秋季反弹”可逐日查看补仓动作、实际仓位和累计收益。
+
+要生成新报告，在 Windows 双击 `AlphaForge.cmd`，也可安装依赖后运行命令行。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 29 → 1 | `python market.py --scope recovery` |
+| 510500 固定 | 2 → 30 → 1 | `python market.py --scope recovery500` |
+| 510300 长周期 | 2 → 31 → 1 | `python market.py --scope recovery-cycle` |
+| 512100 子集 | 2 → 32 → 1 | `python market.py --scope recovery-test` |
+
+首次拉取需联网，完整的 V4.2 同范围缓存可加 `--offline` 回放。打开 `output/v43/sina/<范围>/index.html` 的“反转与补仓”页，选择组合并筛选阶段变化、补仓信号或实际买入。逐日记录在 `defense.csv`，额外补仓明细在 `recovery_buys.csv`。
+
+- DR → RB → ST 依次比较原双指数防御、确认反转后提高预算、允许分批补仓。这里 ST 是分批补仓组合的代号。
+- ST → LT、DR → LD 分别检验把原持股的优先保留范围从前 30 名扩大到前 40 名，持股目标仍为最多 20 只。
+
+![V4.3 反转阶段与组合历史对照](assets/v43-preview.png)
+
+## AlphaForge V4.2 · 行业轮动与双指数防御
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V42_REPORT.html)　·　[五组回测、逐年收益与防御区间](V42_RESULTS.md)　·　[回测前固定的规则](V42_PROTOCOL.md)
 
