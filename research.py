@@ -13,6 +13,7 @@ import allocation
 import blend
 import sector_cycle
 import recovery
+import learning
 import defense
 import quality
 import outlook
@@ -266,7 +267,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         if enhanced
         else {}
     )
+    parts = {}
+    frame = scores(p, len(dates) - 1, contributions=parts)
     extra = ("K", "L", "M") if enhanced else ()
+    if p.get("learning"):
+        learned, learning_report = learning.rolling(p, signals, frame)
+        extra += learning.BOOKS
     styled = enhanced and "style" in p
     stop_books = {}
     if p.get("defense") and not (styled and "guidance" in p):
@@ -318,7 +324,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in allocation.BOOKS:
+        if name in learning.BOOKS:
+            plans = {t: choices[name] for t, choices in learned.items()}
+        elif name in allocation.BOOKS:
             plans = {t: pair[0][name] for t, pair in mix.items()}
         elif name in extra:
             plans = {
@@ -447,7 +455,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 for code, q in held.items()
                 if p["volume"].iloc[-1][code] == 0
             }
-        if name in ("B", "E", "H", "I", "J", *extra) or (enhanced and name == "C"):
+        if name in ("B", "E", "H", "I", "J", *extra) or (
+            (enhanced or p.get("learning")) and name == "C"
+        ):
             stress_cases[name] = [
                 dict(
                     bps=0,
@@ -492,8 +502,6 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             comparison[key] = dict(
                 **stats(sub, since(bench)), total=float(sub.iloc[-1] - 1)
             )
-    parts = {}
-    frame = scores(p, len(dates) - 1, contributions=parts)
     latest = portfolio(frame, "E", p["timing"].votes.iloc[-1])
     adaptive = portfolio(
         adaptive_frame(frame, adaptive_weights(ic, len(dates) - 1)),
@@ -532,6 +540,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if p.get("learning"):
+        extensions["learning"] = learning_report
     if mix:
         extensions["allocation"] = allocation.report(
             p, frame, ic, states, [pair[1] for pair in mix.values()]
@@ -756,6 +766,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "learning" in result:
+        learning.export(result["learning"], out)
     if "recovery" in result:
         records = result["defense"]["books"]
         pd.DataFrame(
