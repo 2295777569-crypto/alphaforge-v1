@@ -125,6 +125,32 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("learning"):
+        study = d["learning"]
+        latest = study["latest"]
+        status = "使用模型" if latest["MG"] else "沿用 E 排名"
+        disabled = "、".join(latest["disabled"]) or "无"
+        lines += [
+            "",
+            "## 滚动学习与因子筛选",
+            "",
+            f"{latest['signal']} 预览，MG {status}。共 {latest['batches']} 期、{latest['rows']} 条样本，标签截至 {latest['asOf'] or '暂无'}。暂停因子为{disabled}。尚未执行。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 平均 Rank IC |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for k in ("E", "FA", "ML", "MG", "C", "MC"):
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            ic = study["summary"].get(k, {}).get("mean")
+            value = "—" if ic is None else f"{ic:.4f}"
+            lines.append(
+                f"| {k} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {value} |"
+            )
+        lines += [
+            "",
+            "FA 仅筛选，ML 全因子训练，MG 筛选后训练。C 与 MC 用 E 和 MG 排名选择纯 Alpha。IC 仅统计模型启动后已完成的 20 日预测。",
+        ]
     if d.get("recovery"):
         data = d["recovery"]
         state = d["defense"]["books"]["ST"]["latest"]

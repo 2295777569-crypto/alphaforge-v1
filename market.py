@@ -1,4 +1,4 @@
-"""V4.3 daily update and research. Never load V1 pickle files or account state."""
+"""V4.4 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -59,6 +59,10 @@ SCOPE = {
     "recovery500": "510500 ETF 固定名单 · 反转与分批恢复",
     "recovery-cycle": "510300 ETF 长周期 · 反转与分批恢复",
     "recovery-test": "512100 ETF 子集 · 反转与分批恢复",
+    "learn": "510300 ETF 滚动名单 · 滚动学习",
+    "learn500": "510500 ETF 固定名单 · 滚动学习",
+    "learn-cycle": "510300 ETF 长周期 · 滚动学习",
+    "learn-test": "512100 ETF 子集 · 滚动学习",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -383,6 +387,7 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
+    learning = scope in ("learn", "learn500", "learn-cycle", "learn-test")
     recovery = scope in ("recovery", "recovery500", "recovery-cycle", "recovery-test")
     rotation = recovery or scope in (
         "rotation",
@@ -399,13 +404,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "blend-cycle",
         "rotation-cycle",
         "recovery-cycle",
+        "learn-cycle",
     )
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    if recovery:
+    if learning:
+        version = "v44"
+    elif recovery:
         version = "v43"
     elif rotation:
         version = "v42"
@@ -427,6 +435,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "blend500",
         "rotation500",
         "recovery500",
+        "learn500",
     )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
@@ -441,6 +450,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "blend": " · T/U 与基本面",
             "rotation": " · 行业轮动与避险",
             "recovery": " · 反转与分批恢复",
+            "learn": " · 滚动学习",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -458,13 +468,19 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         if scope == "etf2023" and index.index[300] < pd.Timestamp("2023-08-31"):
             raise ValueError("固定名单的披露日晚于回测起点，无法用于这段历史")
         timeline = None
-        if scope == "history" or enhanced or mix:
+        if scope == "history" or enhanced or mix or learning:
             default_dir = (
                 history.BUILTIN.with_name("history500") if fixed500 else history.BUILTIN
             )
             if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
-            if scope in ("mix-test", "blend-test", "rotation-test", "recovery-test"):
+            if scope in (
+                "mix-test",
+                "blend-test",
+                "rotation-test",
+                "recovery-test",
+                "learn-test",
+            ):
                 default_dir = history.BUILTIN.with_name("history1000")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
@@ -524,7 +540,11 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         prepared["sector_rotation"] = True
     if recovery:
         prepared["recovery"] = True
+    if learning:
+        prepared["learning"] = True
     result = run(prepared)
+    if learning:
+        audit["learning"] = result["learning"]["latest"]
     if recovery:
         audit["recovery"] = result["recovery"]
     if rotation:
@@ -614,7 +634,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         if scope == "mix-test":
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息。冻结检验在初始学习段后另从空仓开始。"
-        if scope in ("blend-test", "rotation-test", "recovery-test"):
+        if scope in ("blend-test", "rotation-test", "recovery-test", "learn-test"):
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
@@ -711,7 +731,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V4.3 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V4.4 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -734,12 +754,13 @@ def main():
         "blend",
         "rotation",
         "recovery",
+        "learn",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation 或 recovery"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery 或 learn"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V4.3  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V4.4  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

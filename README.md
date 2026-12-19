@@ -1,4 +1,30 @@
-# AlphaForge V4.3 · 反转识别、分批补仓与持仓保留
+# AlphaForge V4.4 · 滚动学习与因子筛选
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V44_REPORT.html)　·　[五组回测、前 8 名表现与成本](V44_RESULTS.md)　·　[回测前固定的规则](V44_PROTOCOL.md)
+
+**模型在五组样本中的三组提高了留出段年化，默认组合仍用 E。** 510500 固定名单上，筛选因子后训练的 MG 把留出段年化从 −0.79% 提至 4.30%。510300 长周期上，整体排名更准，前 8 名的表现却变差，留出段年化从 2.74% 降到 0.32%。没有新组合同时达到年化 20% 和最大回撤不超过 15% 的目标。
+
+### 如何使用 V4.4
+
+下载单页报告后用浏览器打开，可离线切换五组样本，比较累计收益、回撤和滚动 120 日收益。展开“逐次训练与暂停因子”可核对各次信号用到了哪一天的数据。
+
+要生成最新报告，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后执行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 33 → 1 | `python market.py --scope learn` |
+| 510500 固定 | 2 → 34 → 1 | `python market.py --scope learn500` |
+| 510300 长周期 | 2 → 35 → 1 | `python market.py --scope learn-cycle` |
+| 512100 子集 | 2 → 36 → 1 | `python market.py --scope learn-test` |
+
+首次拉取需联网。已有完整同范围行情缓存可加 `--offline`。打开 `output/v44/sina/<范围>/index.html` 的“滚动学习”页，切换信号日可查模型系数、训练期数和暂停因子。模型每 20 日重新训练，只用当时已有结果的样本。
+
+- E、FA、ML、MG 都先选 8 只 Alpha，再补 12 只 Beta。分别比较原排名、仅暂停弱因子、全因子岭回归、筛选后重新训练。C 和 MC 单独比较 20 只纯 Alpha。
+- `learning.csv` 保存调仓时的训练记录，`learning_ic.csv` 保存之后才可计算的预测检验，`learning_latest.csv` 是末日 MG 预览。预览未计入回测，程序不连接交易账户。
+
+![V4.4 五组样本的累计收益与回撤对照](assets/v44-preview.png)
+
+## AlphaForge V4.3 · 反转识别、分批补仓与持仓保留
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V43_REPORT.html)　·　[五组回测、补仓时点与交易成本](V43_RESULTS.md)　·　[回测前固定的规则](V43_PROTOCOL.md)
 

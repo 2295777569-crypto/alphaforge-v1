@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AlphaForge V4.3 · 策略研究</title>
+<title>AlphaForge V4.4 · 策略研究</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#152942;font:14px system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 main,nav{width:min(1180px,94%);margin:auto}header{background:#102541;color:white}
@@ -53,11 +53,11 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 #holdoutTable tr:nth-child(5) td{font-weight:600;color:#0a6559}
 @media(max-width:740px){.research-controls>.row{gap:6px}.research-controls label{font-size:12px}.research-controls select{padding:6px 4px}#holdoutCurve{height:260px}}
 </style>
-<header><nav><strong><i>◢</i>AlphaForge　<small>V4.3</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
+<header><nav><strong><i>◢</i>AlphaForge　<small>V4.4</small></strong><small class="subtitle">策略研究　/　只读报告</small><button id="download">下载研究日报 ↓</button></nav></header>
 <main><div class="row"><div><h1>核心组合 × 强势轮动</h1><small id="dates"></small></div><span id="tag"></span></div>
 <p id="source"></p>
 <div id="tabs" role="group" aria-label="研究视图">
-<button data-view="trend" aria-pressed="true">轮动验证</button><button id="recoverTab" data-view="recover" aria-pressed="false" hidden>反转与补仓</button><button id="cycleTab" data-view="cycle" aria-pressed="false" hidden>轮动与避险</button><button id="blendTab" data-view="blend" aria-pressed="false" hidden>T/U 与基本面</button><button id="mixTab" data-view="mix" aria-pressed="false" hidden>动态双组合</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
+<button data-view="trend" aria-pressed="true">轮动验证</button><button id="learnTab" data-view="learn" aria-pressed="false" hidden>滚动学习</button><button id="recoverTab" data-view="recover" aria-pressed="false" hidden>反转与补仓</button><button id="cycleTab" data-view="cycle" aria-pressed="false" hidden>轮动与避险</button><button id="blendTab" data-view="blend" aria-pressed="false" hidden>T/U 与基本面</button><button id="mixTab" data-view="mix" aria-pressed="false" hidden>动态双组合</button><button id="defenseTab" data-view="defense" aria-pressed="false" hidden>组合防御</button><button id="outlookTab" data-view="outlook" aria-pressed="false" hidden>景气与换手</button><button id="styleTab" data-view="size" aria-pressed="false" hidden>风格与止损</button><button id="qualityTab" data-view="quality" aria-pressed="false" hidden>财报与融资</button><button id="historyTab" data-view="history" aria-pressed="false" hidden>历史名单</button><button data-view="goal" aria-pressed="false">年化目标</button><button data-view="positions">持仓诊断</button><button data-view="alpha">因子与行业</button><button data-view="execution">调仓与成本</button><button data-view="strategy">策略对照</button>
 </div>
 <div id="mix" class="view" hidden>
 <div class="row research-controls"><h2>动态因子与 Alpha / Beta 配比</h2>
@@ -76,6 +76,23 @@ tr:first-child th{background:#f3f7fc;position:sticky;top:0;z-index:1}
 <small>近 20 日和 60 日指数收益差均为正时偏向动量，均为负时偏向防御，方向不一时沿用 X。最新收盘信号未执行。</small></section>
 <section><h2>Z 组最新候选股</h2><div id="mixPicks" class="scroll"></div></section>
 <section><h2>滚动回测 · 单边加费后的全期累计收益</h2><div id="mixCosts" class="scroll"></div><small>各档独立计算整手数量、费用与现金。1 bp 为成交金额的 0.01%。</small></section>
+</div>
+<div id="learn" class="view" hidden>
+<div class="row research-controls"><h2>滚动学习与因子筛选</h2>
+<label>区间　<select id="learnSlice"><option value="test">留出段</option><option value="full">全期</option><option value="observation">观察段</option></select></label></div>
+<div id="learnCards" class="grid kpis"></div>
+<section><div class="row"><label>净值对照　<select id="learnPlot"><option value="gain">累计收益</option><option value="drop">区间内回撤</option></select></label><small id="learnDates"></small></div>
+<div id="learnChart" class="chart"></div><div id="learnMetrics" class="scroll"></div>
+<p class="hint">每组先选 8 只 Alpha，再补 12 只 Beta。E 等权合成因子，FA 暂停近期表现弱的因子，ML 用全部因子训练岭回归，MG 筛选后重新训练。前 252 个收益日为观察段，留出段继续滚动训练。</p></section>
+<section><h2>预测检验 · 随后 20 日</h2><p id="learnNote"></p><div id="learnIC" class="scroll"></div>
+<small>Rank IC 衡量排名和随后收益的相关性。仅统计启动后已取得完整标签的预测。正值表示高分股整体排名靠前，不能直接换算为收益率。前 8 名超额为其 20 日等权收益减候选池均值，未扣费用，缺少有效标签则整期跳过。</small></section>
+<section><div class="row"><h2>当时可用的训练数据</h2><label>信号日　<select id="learnDate"></select></label></div>
+<p id="learnTrain"></p><div class="scroll" id="learnWeights"></div>
+<small>从最近 12 个有效截面学习，至少需要 6 期。近 6 期 IC 均有效、至少 4 次为负且均值不高于 −0.02 时暂停。系数可为负，仅用于排序。空白系数表示未使用。</small></section>
+<section><h2>混合组合与纯 Alpha 对照</h2><div id="learnEffects" class="scroll"></div>
+<small>C 与 MC 都只选 20 只 Alpha，分别使用 E 和 MG 的排名。H 使用历史 IC 调权。所有组合均计入模拟成本。</small></section>
+<section><h2>单边额外费用与全期累计收益</h2><div class="scroll" id="learnCosts"></div></section>
+<section><h2>MG 末日预览 · 尚未执行</h2><p id="learnNow"></p><div id="learnPicks" class="scroll"></div></section>
 </div>
 <div id="recover" class="view" hidden>
 <div class="row research-controls"><h2>反转与分批恢复</h2>
@@ -303,7 +320,7 @@ if(!data) el('tag').textContent='请运行 python research.py --demo 并打开�
 else render(data);
 function render(d){
  const fmt=n=>n==null?'—':n.toFixed(2),pct=n=>n==null?'—':fmt(n*100)+'%';
- const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制',TU:'TU 动态仓位',QF:'QF 加扣非盈利',CF:'CF 再加现金流',VL:'VL 再加估值',SR:'SR 行业轮动',SZ:'SZ 风格确认',DR:'DR 轮动防御',GD:'GD 原组防御',RB:'RB 反转预算',ST:'ST 分批补仓',LT:'LT 分批与保留',LD:'LD 仅扩大保留',X:'X 动态权重',Y:'Y 风格倾斜',Z:'Z 名额切换'};
+ const names={A:'A 原版导入',B:'B 核心',C:'C 纯 Alpha',D:'D 16+4',E:'E 12+8',F:'F 10+10',G:'G 动态仓位',H:'H 动态因子',I:'I 强势轮动',J:'J 风控轮动',K:'K 成长质量',L:'L 融资增强',M:'M 动态持股',N:'N 小盘倾向',O:'O 风格切换',P:'P 移动止损',Q:'Q 原组止损',R:'R 行业景气',S:'S 业绩预告',T:'T 持仓保留',U:'U 二档防御',V:'V 四档仓位',W:'W 回撤控制',TU:'TU 动态仓位',QF:'QF 加扣非盈利',CF:'CF 再加现金流',VL:'VL 再加估值',SR:'SR 行业轮动',SZ:'SZ 风格确认',DR:'DR 轮动防御',GD:'GD 原组防御',RB:'RB 反转预算',ST:'ST 分批补仓',LT:'LT 分批与保留',LD:'LD 仅扩大保留',FA:'FA 仅筛选',ML:'ML 岭回归',MG:'MG 筛选后训练',MC:'MC 纯模型 Alpha',X:'X 动态权重',Y:'Y 风格倾斜',Z:'Z 名额切换'};
  const table=(id,head,rows)=>{
    const t=document.createElement('table');el(id).replaceChildren(t);
    [head,...rows].forEach((row,i)=>{
@@ -320,7 +337,7 @@ function render(d){
  }
  el('kind').textContent=el('tag').textContent;
  const ref=el('ref');
- for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD']){
+ for(const k of ['B','A','基准','C','D','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC']){
    if(d.paths[k])ref.add(new Option(names[k]||k,k));
  }
  const pp=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点';
@@ -345,7 +362,7 @@ function render(d){
      grid:{left:12,right:20,top:40,bottom:14,containLabel:true},...opt});return chart;
  }
  const paths=Object.entries(d.paths);
- const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',TU:'#7e46ac',QF:'#b14665',CF:'#6d6937',VL:'#007669',SR:'#1c5ac7',SZ:'#b35d0b',DR:'#007669',GD:'#7850a8',RB:'#b35d0b',ST:'#2456c7',LT:'#803f9c',LD:'#ac385b',X:'#1761bc',Y:'#ab5a08',Z:'#007869',基准:'#71829c'};
+ const colors={A:'#7049ad',B:'#198679',C:'#e28234',D:'#aa4977',E:'#215fe3',F:'#836847',G:'#3799bf',H:'#a5559f',I:'#c77522',J:'#2353b6',K:'#7c4da0',L:'#078779',M:'#1759c5',N:'#ae5c0a',O:'#8149b5',P:'#165bce',Q:'#a94368',R:'#116e62',S:'#ad6113',T:'#2155c9',U:'#b56212',V:'#7e46ac',W:'#007669',TU:'#7e46ac',QF:'#b14665',CF:'#6d6937',VL:'#007669',SR:'#1c5ac7',SZ:'#b35d0b',DR:'#007669',GD:'#7850a8',RB:'#b35d0b',ST:'#2456c7',LT:'#803f9c',LD:'#ac385b',FA:'#b35d0b',ML:'#803f9c',MG:'#007669',MC:'#ac385b',X:'#1761bc',Y:'#ab5a08',Z:'#007869',基准:'#71829c'};
  const curve=draw('curve',{legend:{type:'scroll',selected:Object.fromEntries(paths.map(([k])=>[names[k]||k,['B','I','J','基准'].includes(k)]))},
    xAxis:{type:'category',data:d.dates,boundaryGap:false},yAxis:{type:'value',axisLabel:{formatter:'{value}%'}},
    series:paths.map(([k,v])=>({name:names[k]||k,type:'line',showSymbol:false,color:colors[k],lineStyle:{width:k==='E'?3:1.6},
@@ -388,7 +405,7 @@ function render(d){
    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  };
  const select=document.querySelector('.watch');
- for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD'])if(d.paths[key])select.add(new Option(names[key],key));
+ for(const key of ['E','H','B','A','C','D','F','G','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','TU','QF','CF','VL','SR','SZ','DR','GD','RB','ST','LT','LD','FA','ML','MG','MC'])if(d.paths[key])select.add(new Option(names[key],key));
  const target=d.target;
  const gChart=draw('goalChart',{});
  select.onchange=()=>{
@@ -645,6 +662,34 @@ function render(d){
    table('cyclePicks',['代码','行业','行业强度','市值分位','总分'],c.picks.map(v=>
      [v.code,v.industry,pct(v.strength),pct(v.sizeRank),fmt(v.S)]));
  }
+ if(d.learning){
+   document.querySelector('main h1').textContent='滚动学习与因子筛选';
+   el('learnTab').hidden=false;
+   const study=d.learning,books=['E','FA','ML','MG'],all=[...books,'H','C','MC'];
+   const decimal=v=>v==null?'—':v.toFixed(4);
+   comparisonPanel('learn',books);
+   const first=study.history.find(v=>v.ready);
+   el('learnNote').textContent=first?'首个训练信号 '+first.signal+'，已完成 '+study.evaluation.length+' 期预测检验。':'历史调仓尚未积累 6 期标签，沿用原排名。';
+   table('learnIC',['排名','有效期数','平均 Rank IC','正值占比','前 8 名有效期','前 8 名平均超额'],books.map(k=>{
+     const v=study.summary[k];return [names[k],v.n,decimal(v.mean),pct(v.positive),v.topCount,signed(v.topMean)];
+   }));
+   const dates=el('learnDate'),timeline=[study.latest,...study.history.slice().reverse()];
+   timeline.forEach((v,i)=>dates.add(new Option(v.signal+(i?'':' 预览'),i)));
+   dates.onchange=()=>{
+     const v=timeline[dates.selectedIndex];
+     el('learnTrain').textContent=v.batches+' 期 · '+v.rows+' 条样本 · 最早信号 '+(v.first||'—')+' · 标签截至 '+(v.asOf||'—')+
+       (Object.keys(v.MG).length?' · MG 模型生效':' · MG 沿用 E 排名');
+     table('learnWeights',['因子','近 6 期平均 IC','负值期数','筛选','ML 系数','MG 系数'],Object.keys(v.mean).map(k=>[
+        k,decimal(v.mean[k]),v.negative[k],v.disabled.includes(k)?'暂停':v.ready?'保留':'预热',decimal(v.ML[k]),decimal(v.MG[k])]));
+   };
+   dates.onchange();
+   table('learnEffects',['组合','全期年化','最大回撤','留出年化','留出回撤','年化单边换手'],all.map(k=>[
+     names[k],signed(d.stats[k].annual),pct(d.stats[k].drawdown),signed(report.test?.metrics[k].annual),
+     pct(report.test?.metrics[k].drawdown),pct(d.stats[k].turnover*252/report.full.days)]));
+   table('learnCosts',['单边附加成本',...all],d.stress.E.map((v,i)=>[v.bps+' bp',...all.map(k=>signed(d.stress[k][i].total))]));
+   el('learnNow').textContent=study.latest.signal+' 收盘 · 研究组合，默认 E 组不变。';
+   table('learnPicks',['代码','行业','类别','对应分数','目标权重'],study.picks.map(v=>[v.code,v.industry,v.side,decimal(v[v.side]),pct(v.weight)]));
+ }
  if(d.recovery){
    document.querySelector('main h1').textContent='反转与分批恢复';
    el('recoverTab').hidden=false;
@@ -769,7 +814,8 @@ function render(d){
      resize();
    };
  }
- if(d.recovery)el('recoverTab').click();
+ if(d.learning)el('learnTab').click();
+ else if(d.recovery)el('recoverTab').click();
  else if(d.sectorCycle)el('cycleTab').click();
  else if(d.blend)el('blendTab').click();
  else if(d.allocation)el('mixTab').click();
