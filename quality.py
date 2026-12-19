@@ -22,20 +22,24 @@ def count_for(breadth):
     return 20 if breadth >= 0.60 else 30 if breadth < 0.40 else 25
 
 
-def score(p, t, frame):
-    finance, flows = p["quality"]
-    dates = p["close"].index
-    day, flow_day = dates[t], dates[t - 2]
+def known_finance(finance, day):
     known = finance.loc[
         (finance.release < day)
         & (finance["asof"] < day)
         & (finance["asof"] >= day - pd.DateOffset(days=600))
     ]
-    latest = (
+    return (
         known.sort_values(["asof", "release"])
         .drop_duplicates("code", keep="last")
         .set_index("code")
     )
+
+
+def score(p, t, frame):
+    finance, flows = p["quality"]
+    dates = p["close"].index
+    day, flow_day = dates[t], dates[t - 2]
+    latest = known_finance(finance, day)
     margin = flows.loc[flows["asof"].eq(flow_day)].set_index("code")
     f = frame[["industry", "Alpha"]].join(latest).join(margin[["flow"]])
     coverage = f[["YSTZ", "SJLTZ", "roe"]].notna().all(axis=1).mean()

@@ -1,4 +1,29 @@
-# AlphaForge V4.4 · 滚动学习与因子筛选
+# AlphaForge V4.5 · 前八名选股、行业景气与持股保留
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V45_REPORT.html)　·　[五组回测、命中率与成本压力](V45_RESULTS.md)　·　[回测前固定的规则](V45_PROTOCOL.md)
+
+**直接学习前八名在五个样本里都提高了命中率，但只有一个样本的前八名平均超额收益超过了 V4.4 模型。** 优先保留持股在五组都降低了换手。510500 固定名单上，加入行业景气的 FC 全期年化达 12.64%，最大回撤为 23.63%。没有新组合同时达到年化 20% 和最大回撤不超过 15% 的目标，默认 E 保持不变。
+
+### 如何使用 V4.5
+
+用浏览器打开下载的报告，可断网切换五组样本，比较收益、回撤、逐次调仓和成本压力。要基于新数据回测，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 37 → 1 | `python market.py --scope focus` |
+| 510500 固定 | 2 → 38 → 1 | `python market.py --scope focus500` |
+| 510300 长周期 | 2 → 39 → 1 | `python market.py --scope focus-cycle` |
+| 512100 子集 | 2 → 40 → 1 | `python market.py --scope focus-test` |
+
+首次运行需联网获取日线和财报。已有同范围的完整日线和财报缓存时可加 `--offline`。V4.4 的日线缓存还需配合财报数据。新实验无需融资和市值数据。
+
+- FT 学习哪些股票能进入未来 20 日收益前八名，FC 加入行业景气，FR 根据市场趋势、广度和波动率调仓，FB 优先保留排名仍靠前的持股。所有组合都以 8 只 Alpha 和 12 只 Beta 为目标。
+- 打开 `output/v45/sina/<范围>/index.html` 的“前八名与换手”页。可筛选额外保留原持股或仓位预算不超过 50% 的调仓日，查看不同费用下的换手和收益。
+- `focus.csv` 保存调仓信号、训练系数、仓位预算和持股选择，`focus_top8.csv` 保存预测到期后的超额收益与命中率，`focus_latest.csv` 是 FB 末日预览。预览未计入回测，程序不连接交易账户。
+
+![V4.5 前八名选股与持股保留对照](assets/v45-preview.png)
+
+## AlphaForge V4.4 · 滚动学习与因子筛选
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V44_REPORT.html)　·　[五组回测、前 8 名表现与成本](V44_RESULTS.md)　·　[回测前固定的规则](V44_PROTOCOL.md)
 

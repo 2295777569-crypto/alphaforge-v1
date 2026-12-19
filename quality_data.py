@@ -123,6 +123,7 @@ def load(
     force=False,
     include_caps=False,
     include_value=False,
+    finance_only=False,
 ):
     include_caps = include_caps or include_value
     codes = sorted(pool)
@@ -138,7 +139,9 @@ def load(
     flow_dates = dates[np.asarray(positions) - 2]
     jobs = [(FINANCE, d) for d in quarters] + [(FLOW, d) for d in flow_dates]
 
-    if include_caps:
+    if finance_only:
+        jobs = jobs[: len(quarters)]
+    elif include_caps:
         jobs.extend((CAP, d) for d in flow_dates)
 
     def one(job):
@@ -147,6 +150,11 @@ def load(
         extra = EXTRA_FIELDS.get(report, ()) if include_value else ()
         prefix = "v41-" if extra else ""
         path = folder / f"{prefix}{report}-{day}.json"
+        if finance_only and not path.exists() and (offline or not force):
+            # V4.1 cache includes the same as-of fields plus extra financial columns.
+            extended = folder / f"v41-{report}-{day}.json"
+            if extended.exists():
+                path = extended
         cached = path.exists() and (offline or not force)
         if cached:
             records = json.loads(path.read_text(encoding="utf8"))
@@ -171,6 +179,8 @@ def load(
     with ThreadPoolExecutor(3) as executor:
         frames = list(executor.map(one, jobs))
     financials = pd.concat(frames[: len(quarters)], ignore_index=True)
+    if finance_only:
+        return financials
     end = len(quarters) + len(flow_dates)
     flows = pd.concat(frames[len(quarters) : end], ignore_index=True)
     if include_caps:
