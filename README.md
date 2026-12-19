@@ -1,4 +1,31 @@
-# AlphaForge V4.5 · 前八名选股、行业景气与持股保留
+# AlphaForge V4.6 · 盈利加速、小盘成长与强势行业龙头
+
+[下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V46_REPORT.html)　·　[五组回测、信号覆盖与交易成本](V46_RESULTS.md)　·　[回测前固定的规则](V46_PROTOCOL.md)
+
+**五组样本中，加入盈利加速度都降低了全期年化收益。** 510500 固定池的质量成长基线 GQ 全期年化 18.52%，最大回撤 24.14%，留出段年化 11.96%。同一规则在 510300 长周期的年化仅 1.01%，最大回撤达到 60.87%。八个新组合均未同时达到年化 20% 和最大回撤不超过 15% 的目标。默认 E 组合不变。
+
+### 如何使用 V4.6
+
+下载报告后直接用浏览器打开。先选股票池，再切换“盈利因子”“小盘与龙头”“动态分配”，分别查看累计收益、回撤和滚动 120 日收益。展开“逐次调仓和实际仓位”可核对每次环境判断、名额和成交后的仓位。
+
+要基于新数据回测，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 41 → 1 | `python market.py --scope growth` |
+| 510500 固定 | 2 → 42 → 1 | `python market.py --scope growth500` |
+| 510300 长周期 | 2 → 43 → 1 | `python market.py --scope growth-cycle` |
+| 512100 子集 | 2 → 44 → 1 | `python market.py --scope growth-test` |
+
+首次使用需联网。已有同范围的日线、扩展财报、公司业绩预告和市值缓存时可加 `--offline`。仅有 V4.5 缓存还需补齐扩展字段、预告和市值。
+
+- GQ 按营收增长、盈利增长、ROE 和 Alpha 排名选股，GA 加入盈利加速度，GX 再加入实际增速与同期公司预告中点的差。预告偏差以公司披露为参照，不代表分析师一致预期。
+- GS 选池内相对小盘成长股，GL 选强势行业龙头。GM 给两组各 10 个名额，GW 根据市场条件调整名额，GV 再调整仓位。
+- 打开 `output/v46/sina/<范围>/index.html` 的“成长与龙头”页。可按强市、中性、弱市筛选交易记录。`growth.csv` 保存信号、覆盖率和 GV 成交后仓位，`growth_orders.csv` 保存八组历史目标，`growth_latest.csv` 保存 GV 末日预览。预览未计入回测，程序不连接交易账户。
+
+![V4.6 盈利因子、成长股与龙头对比](assets/v46-preview.png)
+
+## AlphaForge V4.5 · 前八名选股、行业景气与持股保留
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V45_REPORT.html)　·　[五组回测、命中率与成本压力](V45_RESULTS.md)　·　[回测前固定的规则](V45_PROTOCOL.md)
 

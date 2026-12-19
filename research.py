@@ -15,6 +15,7 @@ import sector_cycle
 import recovery
 import learning
 import focus
+import growth
 import defense
 import quality
 import outlook
@@ -290,11 +291,16 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     extra = ("K", "L", "M") if enhanced else ()
     trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
     study = None
+    if "growth" in p and "focus" not in p:
+        raise ValueError("成长实验需要财报")
     if "focus" in p:
         risks = {t: v[2] for t, v in rotations.items()}
         risks[len(dates) - 1] = trend_risk
         study = focus.Study(p, risks)
         extra += focus.BOOKS
+        if "growth" in p:
+            growth_plans, growth_report = growth.rolling(p, signals, frame, risks)
+            extra += growth.BOOKS
     if p.get("learning") or study:
         learned, learning_report = learning.rolling(p, signals, frame, study=study)
         extra += learning.BOOKS
@@ -349,7 +355,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in focus.BOOKS:
+        if name in growth.BOOKS:
+            plans = {t: books[name] for t, books in growth_plans.items()}
+        elif name in focus.BOOKS:
             plans = {t: books[name] for t, books in study.plans.items()}
         elif name in learning.BOOKS:
             plans = {t: choices[name] for t, choices in learned.items()}
@@ -432,6 +440,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if name == "GV" and i - 1 in plans:
+                growth_report["history"][(i - 1 - start) // STEP].update(
+                    executed=str(dates[i].date()),
+                    held=len(held),
+                    cash=float(cash / value),
+                )
             if name == "P" and i - 1 in plans:
                 experiments[i - 1][1]["style"].update(
                     executed=str(dates[i].date()), actual=float(1 - cash / value)
@@ -496,7 +510,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fees=fees,
                 )
             ]
-            if name in focus.BOOKS:
+            if name in (*focus.BOOKS, *growth.BOOKS):
                 stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
@@ -507,7 +521,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     bps,
                     bands if name in stop_books else None,
                     defense.Controller(name, controller.states) if controller else None,
-                    track_turnover=name in focus.BOOKS,
+                    track_turnover=name in (*focus.BOOKS, *growth.BOOKS),
                 )
                 for bps in (5, 10, 20)
             )
@@ -574,6 +588,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if "growth" in p:
+        extensions["growth"] = growth_report
     if study:
         extensions["focus"] = focus_report
     if p.get("learning") or study:
@@ -802,6 +818,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "growth" in result:
+        growth.export(result["growth"], out)
     if "focus" in result:
         focus.export(result["focus"], out)
     if "learning" in result:

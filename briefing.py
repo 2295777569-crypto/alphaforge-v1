@@ -125,6 +125,29 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("growth"):
+        z = d["growth"]["latest"]
+        lines += [
+            "",
+            "## 成长与行业龙头",
+            "",
+            f"{z['signal']} 收盘为{z['mode']}，GV 预算 {pct(z['budget'])}，目标仓位 {pct(z['target'])}。小盘成长 {z['small']} 只，行业龙头 {z['leaders']} 只。预览尚未执行。",
+            f"共 {z['candidates']} 只候选，其中 {z['financial']} 只财报完整，{z['accelerations']} 只可算盈利加速，{z['surprises']} 只有同期公司预告可比。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 年化单边换手 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for k in ("E", "FB", "GQ", "GA", "GX", "GS", "GL", "GM", "GW", "GV"):
+            a = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            turn = a["turnover"] * 252 / d["validation"]["full"]["days"]
+            lines.append(
+                f"| {k} | {pct(a['annual'])} | {pct(a['drawdown'])} | {pct(out)} | {pct(turn)} |"
+            )
+        lines += [
+            "",
+            "GQ 质量成长，GA 加盈利加速，GX 加预告偏差。GS 和 GL 分别选相对小盘成长与行业龙头。GM 固定名额，GW 动态名额，GV 再调仓位。",
+        ]
     if d.get("focus"):
         f = d["focus"]
         z = f["latest"]
