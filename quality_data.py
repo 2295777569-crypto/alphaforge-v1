@@ -124,7 +124,9 @@ def load(
     include_caps=False,
     include_value=False,
     finance_only=False,
+    growth_only=False,
 ):
+    include_value = include_value or growth_only
     include_caps = include_caps or include_value
     codes = sorted(pool)
     tag = hashlib.sha256(" ".join(codes).encode()).hexdigest()[:16]
@@ -137,11 +139,10 @@ def load(
         freq=pd.offsets.QuarterEnd(),
     )
     flow_dates = dates[np.asarray(positions) - 2]
-    jobs = [(FINANCE, d) for d in quarters] + [(FLOW, d) for d in flow_dates]
-
-    if finance_only:
-        jobs = jobs[: len(quarters)]
-    elif include_caps:
+    jobs = [(FINANCE, d) for d in quarters]
+    if not (finance_only or growth_only):
+        jobs.extend((FLOW, d) for d in flow_dates)
+    if include_caps and not finance_only:
         jobs.extend((CAP, d) for d in flow_dates)
 
     def one(job):
@@ -170,6 +171,10 @@ def load(
                     else request(report, day, chunk)
                 )
         frame = normalize(report, day, codes, records, extra)
+        if growth_only and report == FINANCE:
+            frame["reported"] = pd.to_datetime(
+                [r["NOTICE_DATE"] for r in records]
+            ).normalize()
         if not cached:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(records, ensure_ascii=False), encoding="utf8")
@@ -181,6 +186,8 @@ def load(
     financials = pd.concat(frames[: len(quarters)], ignore_index=True)
     if finance_only:
         return financials
+    if growth_only:
+        return financials, pd.concat(frames[len(quarters) :], ignore_index=True)
     end = len(quarters) + len(flow_dates)
     flows = pd.concat(frames[len(quarters) : end], ignore_index=True)
     if include_caps:

@@ -8,6 +8,7 @@ import sector_cycle
 import recovery
 import learning
 import focus
+import growth
 from dual import RISK
 from validation import periods
 
@@ -111,6 +112,8 @@ def validation_report(paths):
         books += sector_cycle.BOOKS
     if "LT" in paths:
         books += recovery.BOOKS
+    if "GV" in paths:
+        books += growth.BOOKS
     if "FB" in paths:
         books += focus.BOOKS
     if "MG" in paths:
