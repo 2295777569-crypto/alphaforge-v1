@@ -60,9 +60,10 @@ def change(records, day, codes):
 @dataclass
 class Buffered:
     ranked: pd.DataFrame
+    retention: int = 30
 
     def select(self, held, pending):
-        top = self.ranked.index[:30]
+        top = self.ranked.index[: self.retention]
         keep = [code for code in top if code in held and code not in pending]
         selected = (keep + [code for code in top if code not in keep])[:20]
         f = self.ranked.loc[selected]

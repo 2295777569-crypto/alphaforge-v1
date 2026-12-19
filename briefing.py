@@ -125,6 +125,34 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("recovery"):
+        data = d["recovery"]
+        state = d["defense"]["books"]["ST"]["latest"]
+        phase = f"防御上限 {state['stage']}%" if state["guard"] else "常态"
+        lines += [
+            "",
+            "## 反转与分批恢复",
+            "",
+            f"{state['signal']} 收盘处于{phase}，ST 预算 {pct(state['budget'])}，次日计划{state['action']}。尚未执行。",
+            f"全期反转阶段共 {data['activeDays']} 个执行日。补仓次数按实际买入日统计，定期调仓另计。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 年化单边换手 | 补仓成交日 |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for key, label in (
+            ("DR", "轮动防御"),
+            ("RB", "反转预算"),
+            ("ST", "分批补仓"),
+            ("LT", "分批与保留"),
+            ("LD", "仅扩大保留"),
+        ):
+            row = d["stats"][key]
+            out = test["metrics"][key]["annual"] if test else None
+            turnover = row["turnover"] * 252 / section["full"]["days"]
+            bought = data["purchases"].get(key, {}).get("filled", "—")
+            lines.append(
+                f"| {key} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(turnover)} | {bought} |"
+            )
     if d.get("sectorCycle"):
         cycle = d["sectorCycle"]
         signal = cycle["latest"]
