@@ -151,7 +151,7 @@ def allocate(frame, votes):
     return books, info
 
 
-def rolling(p, signals, latest, risks):
+def rolling(p, signals, latest, risks, *, protection=None):
     dates = p["close"].index
     history = []
     plans = {}
@@ -160,6 +160,8 @@ def rolling(p, signals, latest, risks):
         ranked, info = rank(p, t, frame)
         books, state = allocate(ranked, risks[t]["votes"])
         info.update(state)
+        if protection is not None:
+            protection.review(t, books["GQ"], last=t == len(dates) - 1)
         if t == len(dates) - 1:
             break
         plans[t] = books

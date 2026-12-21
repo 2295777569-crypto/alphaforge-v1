@@ -125,6 +125,31 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("shield"):
+        z = d["shield"]
+        risk = z["latest"]
+        stage = "防御" if risk["guard"] else "常态"
+        lines += [
+            "",
+            "## 质量成长防御",
+            "",
+            f"{risk['signal']} 收盘处于{stage}。QA 当前仓位 {pct(risk['actual'])}，次日计划{risk['action']}。若按当前信号定期调仓，目标仓位 {pct(risk['QA']*risk['base'])}。尚未执行。",
+            f"调仓间共 {len(z['trims'])} 次减仓信号，实际卖出 {sum(x['sold']>0 for x in z['trims'])} 次。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 年化波动 | 平均仓位 | 最长未恢复交易日 |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for k in ("GQ", "QH", "QV", "QT", "QS", "QA"):
+            a = d["stats"][k]
+            v = z["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            lines.append(
+                f"| {k} | {pct(a['annual'])} | {pct(a['drawdown'])} | {pct(out)} | {pct(v['realized'])} | {pct(v['average'])} | {v['underwater']} |"
+            )
+        lines += [
+            "",
+            "GQ 为原质量成长组合，QH 固定半仓，QV 根据波动率调仓，QT 按双指数防御，QS 同时应用两项规则，QA 还允许调仓间减仓。",
+        ]
     if d.get("growth"):
         z = d["growth"]["latest"]
         lines += [
