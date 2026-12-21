@@ -125,6 +125,31 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("flow"):
+        data = d["flow"]
+        latest = data["latest"]
+        lines += [
+            "",
+            "## 量价与行业广度",
+            "",
+            f"{latest['signal']} 收盘共有 {latest['candidates']} 只财报合格股票，{latest['valid']} 只量价完整，行业广度覆盖 {latest['sectors']} 个行业。末日预览尚未执行。",
+            "CMF20 是成交量加权的收盘位置，无法识别实际资金净流入。行业广度为行业内 CMF20 为正的股票比例。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 |",
+            "|---|---:|---:|---:|",
+        ]
+        for k, label in [
+            ("GQ", "质量成长"),
+            ("PC", "等权位置"),
+            ("PV", "成交量加权"),
+            ("PI", "行业广度"),
+            ("PM", "联合选股"),
+        ]:
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} |"
+            )
     if d.get("shield"):
         z = d["shield"]
         risk = z["latest"]
