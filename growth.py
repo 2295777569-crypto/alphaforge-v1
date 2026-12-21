@@ -164,6 +164,7 @@ def rolling(
     retention=None,
     mix=None,
     neutral=None,
+    expect=None,
 ):
     dates = p["close"].index
     history = []
@@ -174,7 +175,7 @@ def rolling(
         books, state = allocate(ranked, risks[t]["votes"])
         info.update(state)
         if neutral is not None:
-            neutral.review(
+            allocation = neutral.review(
                 p,
                 t,
                 ranked,
@@ -182,6 +183,8 @@ def rolling(
                 protection.flags.guard.iat[t],
                 last=t == len(dates) - 1,
             )
+            if expect is not None:
+                expect.review(p, t, ranked, allocation, last=t == len(dates) - 1)
         if mix is not None:
             mix.review(
                 p,

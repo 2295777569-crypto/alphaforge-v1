@@ -80,7 +80,9 @@ def normalize(payload, start, end):
     if np.isinf(values).any().any():
         raise ValueError("业绩预告增速非有限")
     f["growth"] = values.mean(axis=1)
-    return f[["code", "notice", "period", "growth"]].drop_duplicates(
+    f["lower"] = values.min(axis=1, skipna=False)
+    f["upper"] = values.max(axis=1, skipna=False)
+    return f[["code", "notice", "period", "growth", "lower", "upper"]].drop_duplicates(
         ["code", "notice", "period"], keep=False
     )
 

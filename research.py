@@ -21,6 +21,7 @@ import flow
 import retention
 import regime_mix
 import neutral
+import expectations
 import defense
 import quality
 import outlook
@@ -322,6 +323,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     keep = retention.Study() if p.get("retention") else None
     regimes_study = regime_mix.Study() if p.get("regime_mix") else None
     neutral_study = neutral.Study() if p.get("neutral") else None
+    expect_study = expectations.Study() if p.get("expect") else None
+    if expect_study and not neutral_study:
+        raise ValueError("业绩预告实验需要 R50 和 NC 对照")
     if neutral_study and not regimes_study:
         raise ValueError("行业配额需要市场状态与双策略数据")
     if regimes_study and (not keep or "shield" not in p):
@@ -357,8 +361,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 retention=keep,
                 mix=regimes_study,
                 neutral=neutral_study,
+                expect=expect_study,
             )
             extra += growth.BOOKS
+            if expect_study:
+                extra += expectations.BOOKS
             if neutral_study:
                 extra += neutral.BOOKS
             if regimes_study:
@@ -424,7 +431,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in neutral.BOOKS:
+        if name in expectations.BOOKS:
+            plans = expect_study.plans[name]
+        elif name in neutral.BOOKS:
             plans = neutral_study.plans[name]
         elif name in regime_mix.BOOKS:
             plans = regimes_study.plans[name]
@@ -482,7 +491,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             neutral_day = (
                 neutral_study is not None and name in neutral.ALL and i - 1 in plans
             )
-            if allocation_day or (neutral_day and name in neutral.BOOKS):
+            expect_day = name in expectations.BOOKS and i - 1 in plans
+            if allocation_day or expect_day or (neutral_day and name in neutral.BOOKS):
                 buffered = plans[i - 1].select(held)
             if review:
                 prior_codes = tuple(held)
@@ -526,6 +536,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     or name in retention.BOOKS
                     or allocation_day
                     or neutral_day
+                    or expect_day
                     else plans[i - 1]
                 )
                 if name == "E":
@@ -545,6 +556,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if expect_day:
+                expect_study.record(
+                    name, i - 1, dates, plan, cost, change, 1 - cash / value
+                )
             if neutral_day:
                 neutral_study.record(
                     p, name, i - 1, plan, held, cost, change, 1 - cash / value
@@ -647,6 +662,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 *retention.BOOKS,
                 *regime_mix.BOOKS,
                 *neutral.BOOKS,
+                *expectations.BOOKS,
             )
             if track_turnover:
                 stress_cases[name][0]["turnover"] = turn
@@ -663,6 +679,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 )
                 for bps in (5, 10, 20)
             )
+        if name in expectations.BOOKS:
+            expect_study.finish(name, held)
         if name in neutral.BOOKS:
             neutral_study.finish(name, held)
         if name in regime_mix.BOOKS:
@@ -732,6 +750,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if expect_study:
+        extensions["expect"] = expect_study.report(paths)
     if neutral_study:
         extensions["neutral"] = neutral_study.report(paths)
     if regimes_study:
@@ -972,6 +992,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "expect" in result:
+        expectations.export(result["expect"], out)
     if "neutral" in result:
         neutral.export(result["neutral"], out)
     if "regimeMix" in result:
