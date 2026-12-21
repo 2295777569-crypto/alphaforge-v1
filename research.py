@@ -18,6 +18,7 @@ import focus
 import growth
 import shield
 import flow
+import retention
 import defense
 import quality
 import outlook
@@ -203,7 +204,7 @@ def stress(
             if plan is shield.CHECK_TRIM
             else False
         )
-        if isinstance(plan, focus.Buffer):
+        if isinstance(plan, (focus.Buffer, retention.Buffer)):
             plan = plan.select(held)
         cash = settle(p, i, held, cash)
         if stops is not None:
@@ -313,6 +314,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
     study = None
     guard = None
+    keep = retention.Study() if p.get("retention") else None
+    if keep and (
+        "growth" not in p
+        or "focus" not in p
+        or not set(retention.FINANCIALS) <= set(p["focus"])
+    ):
+        raise ValueError("持仓保留需要 GQ 和完整的盈利质量字段")
     participation = flow.Study() if p.get("flow") else None
     if participation and not {"growth", "high", "low"} <= p.keys():
         raise ValueError("量价实验需要 GQ 和最高最低价")
@@ -329,9 +337,17 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         extra += focus.BOOKS
         if "growth" in p:
             growth_plans, growth_report = growth.rolling(
-                p, signals, frame, risks, protection=guard, participation=participation
+                p,
+                signals,
+                frame,
+                risks,
+                protection=guard,
+                participation=participation,
+                retention=keep,
             )
             extra += growth.BOOKS
+            if keep:
+                extra += retention.BOOKS
             if participation:
                 extra += flow.BOOKS
             if guard:
@@ -391,7 +407,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in flow.BOOKS:
+        if name in retention.BOOKS:
+            plans = keep.plans[name]
+        elif name in flow.BOOKS:
             plans = participation.plans[name]
         elif name in shield.BOOKS:
             plans = guard.plans[name]
@@ -438,6 +456,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     sector = g * (peer - market) if np.isfinite(peer) else 0.0
                     specific = p["ret"].at[dates[i], s] - systematic - sector
                     attribution[:3] += prior * np.array([systematic, sector, specific])
+            review = keep is not None and name in retention.LIMITS and i - 1 in plans
+            if review:
+                prior_codes = tuple(held)
+                if name in retention.BOOKS:
+                    buffered = plans[i - 1].select(held)
             if name == "FB" and i - 1 in plans:
                 buffered = plans[i - 1].select(held)
                 study.record(i - 1, held, buffered)
@@ -470,7 +493,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 fees += cost
                 turn += change
             elif i - 1 in signals:
-                plan = buffered if name == "FB" else plans[i - 1]
+                plan = (
+                    buffered
+                    if name == "FB" or name in retention.BOOKS
+                    else plans[i - 1]
+                )
                 if name == "E":
                     old, previous_cash = held.copy(), cash
                 cash, cost, change = execute(p, i, plan, held, cash)
@@ -488,6 +515,18 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if review:
+                keep.record(
+                    name,
+                    i - 1,
+                    dates,
+                    prior_codes,
+                    plan,
+                    held,
+                    cost,
+                    change,
+                    1 - cash / value,
+                )
             if guard and name in shield.ALL:
                 guard.actual[name].append(float(1 - cash / value))
                 if trim:
@@ -562,7 +601,14 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fees=fees,
                 )
             ]
-            if name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS, *flow.BOOKS):
+            track_turnover = name in (
+                *focus.BOOKS,
+                *growth.BOOKS,
+                *shield.BOOKS,
+                *flow.BOOKS,
+                *retention.BOOKS,
+            )
+            if track_turnover:
                 stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
@@ -573,11 +619,12 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     bps,
                     bands if name in stop_books else None,
                     defense.Controller(name, controller.states) if controller else None,
-                    track_turnover=name
-                    in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS, *flow.BOOKS),
+                    track_turnover=track_turnover,
                 )
                 for bps in (5, 10, 20)
             )
+        if keep and name in retention.LIMITS:
+            keep.finish(name, held)
         if name == "FB":
             focus_report = study.report(held)
         if name == "E":
@@ -641,6 +688,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if keep:
+        extensions["retention"] = keep.report()
     if participation:
         extensions["flow"] = participation.report(p)
     if guard:
@@ -875,6 +924,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "retention" in result:
+        retention.export(result["retention"], out)
     if "flow" in result:
         flow.export(result["flow"], out)
     if "shield" in result:
