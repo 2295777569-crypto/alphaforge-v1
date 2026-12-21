@@ -125,6 +125,31 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("retention"):
+        days = d["validation"]["full"]["days"]
+        z = d["retention"]["latest"]
+        lines += [
+            "",
+            "## 盈利质量与持仓保留",
+            "",
+            f"{z['signal']} 收盘，{z['candidates']} 只质量成长候选中有 {z['qualified']} 只通过盈利质量筛选。原候选中 {z['missingEPS']} 只缺少扣非每股收益。末日预览尚未成交。",
+            "筛选缺额留现金，低仓位可能影响回撤。",
+            "R30、R50 分别优先保留排名前 30、50 的实际持股。RP 先筛选盈利质量，RP30、RP50 再优先保留持股。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 年化单边换手 | 单边加费 20 bp 年化 |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for k in ("GQ", "R30", "R50", "RP", "RP30", "RP50"):
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            annual = (
+                (1 + d["stress"][k][-1]["total"]) ** (252 / days) - 1
+                if days >= 252
+                else None
+            )
+            lines.append(
+                f"| {k} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(row['turnover']*252/days)} | {pct(annual)} |"
+            )
     if d.get("flow"):
         data = d["flow"]
         latest = data["latest"]

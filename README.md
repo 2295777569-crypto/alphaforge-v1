@@ -1,4 +1,31 @@
-# AlphaForge V4.8 · 量价与行业广度
+# AlphaForge V4.9 · 盈利质量与持仓保留
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V49_REPORT.html)　·　[五组回测、换手和成本](V49_RESULTS.md)　·　[回测前固定的规则](V49_PROTOCOL.md)
+
+**前 50 名优先保留组 R50 降低了换手，但收益因股票池而异。** 在 510300 滚动池，全期年化从 4.76% 升至 11.56%。在 510500 固定池，年化单边换手从 652.98% 降至 383.57%，全期年化从 18.52% 降至 16.66%。五个新组合都未同时达到年化 20% 且最大回撤幅度不超过 15% 的目标，默认组合仍为 E。
+
+![V4.9 各组合累计换手对照](assets/v49-preview.png)
+
+### 如何使用 V4.9
+
+用浏览器打开离线报告，选择股票池，切换“持仓保留”和“叠加盈利筛选”。30、50 代表原持股优先保留的排名范围，各组最多持有 20 只。可对比累计收益、全期回撤和累计单边换手，展开查看每次额外保留的股票及加费结果。
+
+**注意财报缺失对仓位的影响。** 盈利筛选需要扣非每股收益，部分季度该字段缺失较多。筛选后未选满的份额留现金。比较回撤时请同时查看调仓后仓位和未选满期数。
+
+要在本地回测，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 53 → 1 | `python market.py --scope retain` |
+| 510500 固定 | 2 → 54 → 1 | `python market.py --scope retain500` |
+| 510300 长周期 | 2 → 55 → 1 | `python market.py --scope retain-cycle` |
+| 512100 子集 | 2 → 56 → 1 | `python market.py --scope retain-test` |
+
+首次使用需联网，已有同范围完整 V4.8 缓存时可加 `--offline`。打开 `output/v49/sina/<范围>/index.html` 的“盈利质量与持仓保留”页，按组合和日期核对信号日持仓、调仓目标、额外保留和实际成交后的持仓。
+
+`retention.csv` 记录六组的逐次调仓、财报缺失、费用和单边换手，`retention_latest.csv` 记录末日预览、财报期、可用日和保留标记。预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V4.8 · 量价与行业广度
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V48_REPORT.html)　·　[五组回测、秩相关和加费结果](V48_RESULTS.md)　·　[回测前固定的规则](V48_PROTOCOL.md)
 
