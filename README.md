@@ -1,4 +1,29 @@
-# AlphaForge V4.6 · 盈利加速、小盘成长与强势行业龙头
+# AlphaForge V4.7 · 质量成长组合的仓位与回撤
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V47_REPORT.html)　·　[五组回测、风险和成本](V47_RESULTS.md)　·　[回测前固定的规则](V47_PROTOCOL.md)
+
+**保持 GQ 的选股规则不变，组合控制 QS 在五组样本里都降低了最大回撤，但有三组全期年化下降。** 在 510500 固定池，最大回撤幅度从 24.14% 降到 12.23%，全期年化从 18.52% 降到 8.38%。简单的固定半仓年化 9.20%，最大回撤幅度 12.25%。五个新组合都未同时达到年化 20% 和最大回撤幅度不超过 15% 的目标，默认组合仍为 E。
+
+![V4.7 质量成长组合的仓位和回撤对照](assets/v47-preview.png)
+
+### 如何使用 V4.7
+
+下载报告后用浏览器打开。选股票池后，切换曲线查看累计收益、区间内回撤和实际仓位。先用固定半仓 QH 对照波动控制 QV、双指数防御 QT 和组合控制 QS，再比较 QS 与允许调仓间减仓的 QA。逐次记录列出信号和实际减仓结果。
+
+要在本地回测，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 45 → 1 | `python market.py --scope shield` |
+| 510500 固定 | 2 → 46 → 1 | `python market.py --scope shield500` |
+| 510300 长周期 | 2 → 47 → 1 | `python market.py --scope shield-cycle` |
+| 512100 子集 | 2 → 48 → 1 | `python market.py --scope shield-test` |
+
+首次使用需联网。同范围已有 V4.6 的个股与指数日线、扩展财报、公司预告、市值以及沪深 300 指数日线缓存时可加 `--offline`。
+
+打开 `output/v47/sina/<范围>/index.html` 的“质量成长防御”页。`shield.csv` 记录常规调仓信号和仓位比例，`shield_daily.csv` 记录信号日、执行日、防御状态和每日实际仓位，`shield_trims.csv` 记录 QA 调仓间减仓前后的仓位与卖出结果。所有交易均为历史模拟。
+
+## AlphaForge V4.6 · 盈利加速、小盘成长与强势行业龙头
 
 [下载单页离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V46_REPORT.html)　·　[五组回测、信号覆盖与交易成本](V46_RESULTS.md)　·　[回测前固定的规则](V46_PROTOCOL.md)
 

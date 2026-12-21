@@ -36,6 +36,7 @@ jobs:
       - run: python tests/test_learning.py
       - run: python tests/test_focus.py
       - run: python tests/test_growth.py
+      - run: python tests/test_shield.py
       - run: python research.py --demo
       - run: node --test tests/performance.test.js
   windows:

@@ -1,4 +1,4 @@
-"""V4.6 daily update and research. Never load V1 pickle files or account state."""
+"""V4.7 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -71,6 +71,10 @@ SCOPE = {
     "growth500": "510500 ETF 固定名单 · 成长与行业龙头",
     "growth-cycle": "510300 ETF 长周期 · 成长与行业龙头",
     "growth-test": "512100 ETF 子集 · 成长与行业龙头",
+    "shield": "510300 ETF 滚动名单 · 质量成长防御",
+    "shield500": "510500 ETF 固定名单 · 质量成长防御",
+    "shield-cycle": "510300 ETF 长周期 · 质量成长防御",
+    "shield-test": "512100 ETF 子集 · 质量成长防御",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -395,7 +399,8 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
-    growth = scope in ("growth", "growth500", "growth-cycle", "growth-test")
+    shield = scope in ("shield", "shield500", "shield-cycle", "shield-test")
+    growth = shield or scope in ("growth", "growth500", "growth-cycle", "growth-test")
     focus = growth or scope in ("focus", "focus500", "focus-cycle", "focus-test")
     learning = focus or scope in ("learn", "learn500", "learn-cycle", "learn-test")
     recovery = scope in ("recovery", "recovery500", "recovery-cycle", "recovery-test")
@@ -417,13 +422,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "learn-cycle",
         "focus-cycle",
         "growth-cycle",
+        "shield-cycle",
     )
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    if growth:
+    if shield:
+        version = "v47"
+    elif growth:
         version = "v46"
     elif focus:
         version = "v45"
@@ -454,6 +462,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "learn500",
         "focus500",
         "growth500",
+        "shield500",
     )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
@@ -471,6 +480,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "learn": " · 滚动学习",
             "focus": " · 前八名与换手",
             "growth": " · 成长与行业龙头",
+            "shield": " · 质量成长防御",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -479,7 +489,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     with nullcontext(None) if offline else sources.feed(provider) as fetch:
         index, _ = refresh(folder, INDEX, cutoff(now), fetch, force, days=days)
         session = index.index[-1].date()
-        if styled or mix:
+        if styled or mix or shield:
             large, _ = refresh(
                 folder, sources.LARGE_INDEX, session, fetch, force, days=days
             )
@@ -502,6 +512,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
                 "learn-test",
                 "focus-test",
                 "growth-test",
+                "shield-test",
             ):
                 default_dir = history.BUILTIN.with_name("history1000")
             timeline = history.timeline(history_dir or default_dir, index.index)
@@ -595,7 +606,13 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             force,
             finance_only=True,
         )
+    if shield:
+        prepared["shield"] = large.close
     result = run(prepared)
+    if shield:
+        audit["shield"] = dict(
+            index=sources.LARGE_INDEX, latest=result["shield"]["latest"]
+        )
     if growth:
         audit["growth"] = dict(
             reports=len(finance),
@@ -703,6 +720,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "learn-test",
             "focus-test",
             "growth-test",
+            "shield-test",
         ):
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
@@ -804,7 +822,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V4.6 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V4.7 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -830,12 +848,13 @@ def main():
         "learn",
         "focus",
         "growth",
+        "shield",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus 或 growth"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus、growth 或 shield"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V4.6  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V4.7  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

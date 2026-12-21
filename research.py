@@ -16,6 +16,7 @@ import recovery
 import learning
 import focus
 import growth
+import shield
 import defense
 import quality
 import outlook
@@ -166,6 +167,15 @@ def stop_day(p, i, plan, held, cash, stops, extra_bps=0, signal=None):
     return cash, fees, turn
 
 
+def reduce_exposure(p, i, held, cash, extra_bps=0):
+    """Only sell. Recheck the cap at execution prices after corporate actions."""
+    signal = dict(budget=0.1, action="减仓")
+    plan = defense.target(None, signal, held, p["close"].iloc[i], cash)
+    if plan is None:
+        return cash, 0.0, 0.0
+    return execute(p, i, plan, held, cash, extra_bps, trim=True)
+
+
 def stress(
     p,
     plans,
@@ -187,6 +197,11 @@ def stress(
     stops = style.Stops(bands) if bands is not None else None
     for i in range(start + 1, len(p["close"])):
         plan = plans.get(i - 1)
+        trim = (
+            shield.should_trim(plan, 1 - cash / (nav[-1] * cash0))
+            if plan is shield.CHECK_TRIM
+            else False
+        )
         if isinstance(plan, focus.Buffer):
             plan = plan.select(held)
         cash = settle(p, i, held, cash)
@@ -199,6 +214,11 @@ def stress(
             )
             fees += paid
             turnover += change
+        elif plan is shield.CHECK_TRIM:
+            if trim:
+                cash, paid, change = reduce_exposure(p, i, held, cash, extra_bps)
+                fees += paid
+                turnover += change
         elif i - 1 in plans:
             cash, paid, change = execute(p, i, plan, held, cash, extra_bps)
             fees += paid
@@ -291,6 +311,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     extra = ("K", "L", "M") if enhanced else ()
     trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
     study = None
+    guard = None
+    if "shield" in p:
+        if "growth" not in p:
+            raise ValueError("质量成长防御需要 GQ 组合")
+        guard = shield.Study(p, start)
     if "growth" in p and "focus" not in p:
         raise ValueError("成长实验需要财报")
     if "focus" in p:
@@ -299,8 +324,13 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         study = focus.Study(p, risks)
         extra += focus.BOOKS
         if "growth" in p:
-            growth_plans, growth_report = growth.rolling(p, signals, frame, risks)
+            growth_plans, growth_report = growth.rolling(
+                p, signals, frame, risks, protection=guard
+            )
             extra += growth.BOOKS
+            if guard:
+                guard.schedule()
+                extra += shield.BOOKS
     if p.get("learning") or study:
         learned, learning_report = learning.rolling(p, signals, frame, study=study)
         extra += learning.BOOKS
@@ -355,7 +385,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in growth.BOOKS:
+        if name in shield.BOOKS:
+            plans = guard.plans[name]
+        elif name in growth.BOOKS:
             plans = {t: books[name] for t, books in growth_plans.items()}
         elif name in focus.BOOKS:
             plans = {t: books[name] for t, books in study.plans.items()}
@@ -401,6 +433,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             if name == "FB" and i - 1 in plans:
                 buffered = plans[i - 1].select(held)
                 study.record(i - 1, held, buffered)
+            trim = False
+            if name == "QA":
+                before_trim = 1 - cash / (nav[-1] * cash0)
+                trim = shield.should_trim(plans.get(i - 1), before_trim)
             swaps = p.get("swaps", {}).get(dates[i], ())
             if name == "E" and swaps:
                 px = p["close"].iloc[i]
@@ -419,6 +455,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 cash, cost, change = stop_day(
                     p, i, plans.get(i - 1), held, cash, stop_books[name], signal=signal
                 )
+                fees += cost
+                turn += change
+            elif trim:
+                cash, cost, change = reduce_exposure(p, i, held, cash)
                 fees += cost
                 turn += change
             elif i - 1 in signals:
@@ -440,6 +480,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if guard and name in shield.ALL:
+                guard.actual[name].append(float(1 - cash / value))
+                if trim:
+                    guard.record_trim(i, before_trim, change)
             if name == "GV" and i - 1 in plans:
                 growth_report["history"][(i - 1 - start) // STEP].update(
                     executed=str(dates[i].date()),
@@ -510,7 +554,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fees=fees,
                 )
             ]
-            if name in (*focus.BOOKS, *growth.BOOKS):
+            if name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS):
                 stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
@@ -521,7 +565,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     bps,
                     bands if name in stop_books else None,
                     defense.Controller(name, controller.states) if controller else None,
-                    track_turnover=name in (*focus.BOOKS, *growth.BOOKS),
+                    track_turnover=name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS),
                 )
                 for bps in (5, 10, 20)
             )
@@ -588,6 +632,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if guard:
+        extensions["shield"] = guard.report(paths, STEP)
     if "growth" in p:
         extensions["growth"] = growth_report
     if study:
@@ -818,6 +864,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "shield" in result:
+        shield.export(result["shield"], result["dates"], out)
     if "growth" in result:
         growth.export(result["growth"], out)
     if "focus" in result:
