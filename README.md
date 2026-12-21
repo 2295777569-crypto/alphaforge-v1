@@ -1,4 +1,32 @@
-# AlphaForge V5.0 · 市场状态与双策略分配
+# AlphaForge V5.1 · 大小盘风格与行业配额
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V51_REPORT.html)　·　[八组回测与分段结果](V51_RESULTS.md)　·　[回测前固定的规则](V51_PROTOCOL.md)
+
+**组合的行业分布更接近候选池，收益却在多数样本下降。** 新 119 股样本中，加入大小盘风格和行业配额后，平均成交后行业偏离从 38.76% 降至 13.63%，留出段年化从 2.40% 降至 −5.60%。两只股票缺历史行业记录，最多 117 只参与选股。八组中，五个新组合均未同时达到全期年化 20% 和最大回撤幅度不超过 15% 的目标。默认组合仍为 E。
+
+![V5.1 新 119 股样本的选股规则与净值对照](assets/v51-preview.png)
+
+### 如何使用 V5.1
+
+下载报告后用浏览器打开，无需联网。选择股票池，在“选股规则”中比较原策略 R50、大小盘风格 NS、行业配额 NI 和两者结合的 NM。切换到“仓位控制”，比较按相同市场状态调仓位的 NC 与 NX。展开表格可查看每 126 个收益日的表现、历次风格信号、年度收益和交易成本影响。
+
+在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 62 → 1 | `python market.py --scope neutral` |
+| 510500 固定 | 2 → 63 → 1 | `python market.py --scope neutral500` |
+| 510300 长周期 | 2 → 64 → 1 | `python market.py --scope neutral-cycle` |
+| 512100 旧子集 | 2 → 65 → 1 | `python market.py --scope neutral-test` |
+| 512100 首批 120 股 | 2 → 66 → 1 | `python market.py --scope neutral-new` |
+| 512100 新 119 股 | 2 → 67 → 1 | `python market.py --scope neutral-next` |
+| 512100 第二批 120 股更名对照 | 2 → 68 → 1 | `python market.py --scope neutral-all` |
+
+首次使用需联网，已有同范围的完整缓存时可加 `--offline`。新名单需补充行情和财务数据。打开 `output/v51/sina/<范围>/index.html`，在“风格与行业配额”页按信号日查看候选占比、目标名额与成交后行业分布。
+
+同目录的 `neutral.csv`、`neutral_orders.csv`、`neutral_sectors.csv`、`neutral_windows.csv`、`neutral_latest.csv` 分别记录信号、调仓、行业分布、完整窗口和末日选股预览。预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V5.0 · 市场状态与双策略分配
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V50_REPORT.html)　·　[六组回测、覆盖与交易成本](V50_RESULTS.md)　·　[回测前固定的规则](V50_PROTOCOL.md)
 

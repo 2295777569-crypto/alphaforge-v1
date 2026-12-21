@@ -163,6 +163,7 @@ def rolling(
     participation=None,
     retention=None,
     mix=None,
+    neutral=None,
 ):
     dates = p["close"].index
     history = []
@@ -172,6 +173,15 @@ def rolling(
         ranked, info = rank(p, t, frame)
         books, state = allocate(ranked, risks[t]["votes"])
         info.update(state)
+        if neutral is not None:
+            neutral.review(
+                p,
+                t,
+                ranked,
+                risks[t],
+                protection.flags.guard.iat[t],
+                last=t == len(dates) - 1,
+            )
         if mix is not None:
             mix.review(
                 p,

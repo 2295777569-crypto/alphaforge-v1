@@ -13,6 +13,7 @@ import shield
 import flow
 import retention
 import regime_mix
+import neutral
 from dual import RISK
 from validation import periods
 
@@ -116,6 +117,8 @@ def validation_report(paths):
         books += sector_cycle.BOOKS
     if "LT" in paths:
         books += recovery.BOOKS
+    if "NX" in paths:
+        books += neutral.BOOKS
     if "SA" in paths:
         books += regime_mix.BOOKS
     if "RP" in paths:

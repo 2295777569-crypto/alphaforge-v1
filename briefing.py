@@ -125,6 +125,45 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("neutral"):
+        trial = d["neutral"]
+        z = trial["latest"]
+        lines += [
+            "",
+            "## 风格与行业配额",
+            "",
+            f"{z['signal']} 收盘，风格{z['direction']}，市场{z['mode']}。中证 500 相对沪深 300 的 20 日和 60 日收益差分别为 {z['gap20']*100:+.2f} 和 {z['gap60']*100:+.2f} 个百分点。流通市值截至 {z['capDay']}。",
+            f"若按当日信号调仓，行业配额覆盖 {z['represented']} 个行业，NX 仓位预算 {pct(z['budget'])}。预览尚未执行。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 平均成交后行业偏离 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for k, label in [
+            ("R50", "原保留组"),
+            ("NS", "风格"),
+            ("NI", "行业配额"),
+            ("NM", "风格与配额"),
+            ("NC", "原组调仓位"),
+            ("NX", "组合调仓位"),
+        ]:
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            vals = [
+                x["actual"]
+                for x in trial["orders"]
+                if x["book"] == k and x["actual"] is not None
+            ]
+            gap = sum(vals) / len(vals) if vals else None
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} | {pct(gap)} |"
+            )
+        blocks = trial["windows"]
+        if blocks:
+            wins = sum(x["NX"] > x["NC"] for x in blocks)
+            lines += [
+                "",
+                f"留出段共 {len(blocks)} 个完整的 126 日窗口，NX 跑赢同预算 NC 的窗口有 {wins} 个。",
+            ]
     if d.get("regimeMix"):
         z = d["regimeMix"]["latest"]
         lines += [
