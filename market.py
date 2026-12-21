@@ -1,4 +1,4 @@
-"""V4.9 daily update and research. Never load V1 pickle files or account state."""
+"""V5.0 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -83,6 +83,11 @@ SCOPE = {
     "retain500": "510500 ETF 固定名单 · 盈利质量与持仓保留",
     "retain-cycle": "510300 ETF 长周期 · 盈利质量与持仓保留",
     "retain-test": "512100 ETF 子集 · 盈利质量与持仓保留",
+    "regime": "510300 ETF 滚动名单 · 市场状态与双策略分配",
+    "regime500": "510500 ETF 固定名单 · 市场状态与双策略分配",
+    "regime-cycle": "510300 ETF 长周期 · 市场状态与双策略分配",
+    "regime-test": "512100 ETF 子集 · 市场状态与双策略分配",
+    "regime-new": "512100 ETF 新 120 股 · 跨股票检验",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -407,7 +412,14 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
-    retain = scope in ("retain", "retain500", "retain-cycle", "retain-test")
+    regime = scope in (
+        "regime",
+        "regime500",
+        "regime-cycle",
+        "regime-test",
+        "regime-new",
+    )
+    retain = regime or scope in ("retain", "retain500", "retain-cycle", "retain-test")
     flow = retain or scope in ("flow", "flow500", "flow-cycle", "flow-test")
     shield = flow or scope in ("shield", "shield500", "shield-cycle", "shield-test")
     growth = shield or scope in ("growth", "growth500", "growth-cycle", "growth-test")
@@ -435,13 +447,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "shield-cycle",
         "flow-cycle",
         "retain-cycle",
+        "regime-cycle",
     )
     expanded = defensive or scope in ("outlook", "outlook500", "cycle")
     days = CYCLE_DAYS if long_window else DAYS
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    if retain:
+    if regime:
+        version = "v50"
+    elif retain:
         version = "v49"
     elif flow:
         version = "v48"
@@ -481,6 +496,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         "shield500",
         "flow500",
         "retain500",
+        "regime500",
     )
     label = PROVIDERS[provider] + " · " + SCOPE[scope]
     styled = expanded or scope in ("style", "style500")
@@ -501,6 +517,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "shield": " · 质量成长防御",
             "flow": " · 量价与行业广度",
             "retain": " · 盈利质量与持仓保留",
+            "regime": " · 市场状态与双策略分配",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -535,8 +552,11 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
                 "shield-test",
                 "flow-test",
                 "retain-test",
+                "regime-test",
             ):
                 default_dir = history.BUILTIN.with_name("history1000")
+            if scope == "regime-new":
+                default_dir = history.BUILTIN.with_name("history_new120")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
         else:
@@ -567,6 +587,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         )
     print(f"基准截至 {audit['end']}，计算策略及压力测试…", flush=True)
     prepared = prepare(data, include_ranges=True) if flow else prepare(data)
+    if regime:
+        prepared["regime_mix"] = True
     if retain:
         prepared["retention"] = True
     if flow:
@@ -635,6 +657,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     if shield:
         prepared["shield"] = large.close
     result = run(prepared)
+    if regime:
+        audit["regimeMix"] = result["regimeMix"]["latest"]
     if retain:
         audit["retention"] = result["retention"]["latest"]
     if flow:
@@ -753,8 +777,11 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "shield-test",
             "flow-test",
             "retain-test",
+            "regime-test",
         ):
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
+        if scope == "regime-new":
+            note = "512100 ETF 2021 年报未入旧样本的后续 120 只。剔除重叠含事后信息，仅作跨股票检验。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -856,7 +883,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V4.9 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V5.0 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -885,12 +912,13 @@ def main():
         "shield",
         "flow",
         "retain",
+        "regime",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus、growth、shield、flow 或 retain"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus、growth、shield、flow、retain 或 regime"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V4.9  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V5.0  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

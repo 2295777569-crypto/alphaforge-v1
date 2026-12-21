@@ -106,13 +106,15 @@ def rank(p, t, frame):
     return f, info
 
 
-def select(frame, sleeves):
+def select(frame, sleeves, *, max_names=None):
     selected = {}
     counts = {}
     for key, limit in sleeves:
         used = 0
         ranked = frame[key].dropna().sort_values(ascending=False, kind="stable")
         for code in ranked.index:
+            if max_names is not None and len(selected) >= max_names:
+                break
             sector = frame.at[code, "industry"]
             if code in selected or counts.get(sector, 0) >= 4:
                 continue
@@ -152,7 +154,15 @@ def allocate(frame, votes):
 
 
 def rolling(
-    p, signals, latest, risks, *, protection=None, participation=None, retention=None
+    p,
+    signals,
+    latest,
+    risks,
+    *,
+    protection=None,
+    participation=None,
+    retention=None,
+    mix=None,
 ):
     dates = p["close"].index
     history = []
@@ -162,6 +172,15 @@ def rolling(
         ranked, info = rank(p, t, frame)
         books, state = allocate(ranked, risks[t]["votes"])
         info.update(state)
+        if mix is not None:
+            mix.review(
+                p,
+                t,
+                ranked,
+                risks[t],
+                protection.flags.guard.iat[t],
+                last=t == len(dates) - 1,
+            )
         if retention is not None:
             retention.review(t, ranked, info["signal"], last=t == len(dates) - 1)
         if participation is not None:
