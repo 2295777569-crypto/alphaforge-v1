@@ -1,4 +1,4 @@
-"""V5.1 daily update and research. Never load V1 pickle files or account state."""
+"""V5.2 daily update and research. Never load V1 pickle files or account state."""
 
 import argparse
 import csv
@@ -95,6 +95,14 @@ SCOPE = {
     "neutral-new": "512100 ETF 首批 120 股 · 风格与行业配额",
     "neutral-next": "512100 ETF 新 119 股 · 跨股票检验",
     "neutral-all": "512100 ETF 第二批 120 股 · 更名对照",
+    "expect": "510300 ETF 滚动名单 · 业绩预告与兑现",
+    "expect500": "510500 ETF 固定名单 · 业绩预告与兑现",
+    "expect-cycle": "510300 ETF 长周期 · 业绩预告与兑现",
+    "expect-test": "512100 ETF 子集 · 业绩预告与兑现",
+    "expect-new": "512100 ETF 首批 120 股 · 业绩预告与兑现",
+    "expect-next": "512100 ETF 新 119 股 · 跨股票检验",
+    "expect-all": "512100 ETF 第二批 120 股 · 更名对照",
+    "expect-third": "512100 ETF 第三批 120 股 · 业绩预告与兑现",
 }
 INDEX_POOLS = {"zz500": ("000905", 500), "hs300": ("000300", 300)}
 CHINA = dt.timezone(dt.timedelta(hours=8))
@@ -168,6 +176,7 @@ def members(folder, scope, offline, session, force=False):
 
 # First delisting sessions with no price limit. Match both observed closes.
 DELISTING = {
+    "sz300799": ("2024-04-26", "2024-07-08", 6.94, 2.57),  # AN202407071637647023
     "sz300208": ("2025-04-30", "2025-06-30", 0.86, 0.26),  # AN202506291699769960
     "sz300630": ("2025-03-21", "2025-04-28", 2.49, 0.65),  # AN202504181658602166
     "sz300379": ("2025-11-25", "2025-12-30", 3.02, 1.23),  # AN202512221805983203
@@ -420,7 +429,9 @@ def download(
 
 def generate(provider, scope, offline=False, force=False, history_dir=None):
     mix = scope in ("mix", "mix500", "mix-cycle", "mix-test")
-    neutral = scope in (
+    expect = scope in SCOPE and scope.startswith("expect")
+    universe = scope.replace("expect", "neutral", 1) if expect else scope
+    neutral = expect or scope in (
         "neutral",
         "neutral500",
         "neutral-cycle",
@@ -451,7 +462,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     )
     blend = rotation or scope in ("blend", "blend500", "blend-cycle", "blend-test")
     defensive = blend or scope in ("defense", "defense500", "defense-cycle")
-    long_window = scope in (
+    long_window = universe in (
         "cycle",
         "defense-cycle",
         "mix-cycle",
@@ -472,7 +483,9 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     folder = (
         ROOT / "data" / "market" / (provider + "-long" if long_window else provider)
     )
-    if neutral:
+    if expect:
+        version = "v52"
+    elif neutral:
         version = "v51"
     elif regime:
         version = "v50"
@@ -501,7 +514,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     else:
         version = "v38" if expanded else "v37"
     out = ROOT / "output" / version / provider / scope
-    fixed500 = scope in (
+    fixed500 = universe in (
         "quality500",
         "style500",
         "outlook500",
@@ -540,6 +553,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "retain": " · 盈利质量与持仓保留",
             "regime": " · 市场状态与双策略分配",
             "neutral": " · 风格与行业配额",
+            "expect": " · 业绩预告与兑现",
         }
         label = PROVIDERS[provider] + " · 自备历史名单" + suffix.get(scope, "")
         out = out / "custom"
@@ -563,7 +577,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             )
             if long_window:
                 default_dir = history.BUILTIN.with_name("history_long")
-            if scope in (
+            if universe in (
                 "mix-test",
                 "blend-test",
                 "rotation-test",
@@ -578,12 +592,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
                 "neutral-test",
             ):
                 default_dir = history.BUILTIN.with_name("history1000")
-            if scope in ("regime-new", "neutral-new"):
+            if universe in ("regime-new", "neutral-new"):
                 default_dir = history.BUILTIN.with_name("history_new120")
-            if scope in ("neutral-next", "neutral-all"):
+            if universe in ("neutral-next", "neutral-all"):
                 default_dir = history.BUILTIN.with_name(
-                    "history_next119" if scope == "neutral-next" else "history_next120"
+                    "history_next119"
+                    if universe == "neutral-next"
+                    else "history_next120"
                 )
+            if scope == "expect-third":
+                default_dir = history.BUILTIN.with_name("history_third120")
             timeline = history.timeline(history_dir or default_dir, index.index)
             pool = dict.fromkeys(timeline[0].columns, "历史行业")
         else:
@@ -614,6 +632,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
         )
     print(f"基准截至 {audit['end']}，计算策略及压力测试…", flush=True)
     prepared = prepare(data, include_ranges=True) if flow else prepare(data)
+    if expect:
+        prepared["expect"] = True
     if neutral:
         prepared["neutral"] = True
     if regime:
@@ -686,6 +706,8 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
     if shield:
         prepared["shield"] = large.close
     result = run(prepared)
+    if expect:
+        audit["expect"] = result["expect"]["latest"]
     if neutral:
         audit["neutral"] = result["neutral"]["latest"]
     if regime:
@@ -798,7 +820,7 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             note = "早期快照取 510300 ETF 报告前 300 持仓，行业以变更日代理披露日，含 18 个手工标签。"
         if scope == "mix-test":
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息。冻结检验在初始学习段后另从空仓开始。"
-        if scope in (
+        if universe in (
             "blend-test",
             "rotation-test",
             "recovery-test",
@@ -812,14 +834,16 @@ def generate(provider, scope, offline=False, force=False, history_dir=None):
             "neutral-test",
         ):
             note = "512100 ETF 2021 年报中剔除旧数据重叠后的前 300 只。筛选含事后信息，已在 V4.0 使用。"
-        if scope in ("regime-new", "neutral-new"):
+        if universe in ("regime-new", "neutral-new"):
             note = "512100 ETF 2021 年报未入旧样本的后续 120 只。剔除重叠含事后信息，仅作跨股票检验。"
-        if scope in ("neutral-next", "neutral-all"):
+        if universe in ("neutral-next", "neutral-all"):
             note = "512100 ETF 2021 年报后续股票，剔除旧样本含事后信息。两只历史行业未知，不参与选股。" + (
                 "已剔除更名重叠公司。"
-                if scope == "neutral-next"
+                if universe == "neutral-next"
                 else "含与旧样本重叠的更名公司，仅供对照。"
             )
+        if scope == "expect-third":
+            note = "512100 ETF 2021 年报第三批 120 股。剔除旧样本含事后信息。缺行业记录时不参与选股。"
         notice += note + "个股前复权，换股按整股向下取整，历史表现不代表未来收益。"
         result["timeline"] = dict(
             snapshots=steps,
@@ -921,7 +945,7 @@ def schedule(provider, scope, remove=False):
 
 
 def main():
-    cli = argparse.ArgumentParser(description="AlphaForge V5.1 · 真实行情与研究报告")
+    cli = argparse.ArgumentParser(description="AlphaForge V5.2 · 真实行情与研究报告")
     cli.add_argument("--provider", choices=PROVIDERS, default="sina")
     cli.add_argument("--scope", choices=SCOPE, default="sample")
     mode = cli.add_mutually_exclusive_group()
@@ -952,12 +976,13 @@ def main():
         "retain",
         "regime",
         "neutral",
+        "expect",
     ):
         cli.error(
-            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus、growth、shield、flow、retain、regime 或 neutral"
+            "--history-dir 仅限 --scope history、quality、style、outlook、defense、mix、blend、rotation、recovery、learn、focus、growth、shield、flow、retain、regime、neutral 或 expect"
         )
     if len(sys.argv) == 1:
-        print("\nAlphaForge V5.1  ·  历史研究，不连接交易账户\n")
+        print("\nAlphaForge V5.2  ·  历史研究，不连接交易账户\n")
         choice = choose(
             "请选择",
             [

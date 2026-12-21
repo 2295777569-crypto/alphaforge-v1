@@ -89,11 +89,11 @@ class Selection:
         return plan
 
 
-def windows(paths):
+def windows(paths, books=ALL):
     rows = []
     dates = paths["R50"].index
     for i in range(252, len(dates) - 126, 126):
-        gains = {k: float(paths[k].iloc[i + 126] / paths[k].iloc[i] - 1) for k in ALL}
+        gains = {k: float(paths[k].iloc[i + 126] / paths[k].iloc[i] - 1) for k in books}
         rows.append(
             dict(start=str(dates[i].date()), end=str(dates[i + 126].date()), **gains)
         )
@@ -142,11 +142,12 @@ class Study:
         if last:
             self.preview = choices
             self.latest = info
-            return
+            return info
         self.history.append(info)
         self.counts[t] = counts
         for k in BOOKS:
             self.plans[k][t] = choices[k]
+        return info
 
     def record(self, p, k, t, plan, held, fees, turnover, exposure):
         dates = p["close"].index

@@ -125,6 +125,42 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("expect"):
+        trial = d["expect"]
+        z = trial["latest"]
+        lines += [
+            "",
+            "## 业绩预告与兑现",
+            "",
+            f"{z['signal']} 收盘，{z['candidates']} 只质量成长候选中，近 90 日有有效预告 {z['forecasts']} 只，与上年同期可比 {z['pairs']} 只。",
+            f"滞后财报能匹配完整预告区间 {z['matched']} 只，其中高于上限 {z['above']} 只，低于下限 {z['below']} 只。参照来自公司公告，未使用分析师预期。",
+            f"市场{z['mode']}，NC 与 PY 预算 {pct(z['budget'])}。末日预览尚未成交。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 留出回撤 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for k, label in [
+            ("R50", "原保留组"),
+            ("PG", "近期预告"),
+            ("PD", "同期变化"),
+            ("PB", "历史兑现"),
+            ("PX", "预告与兑现"),
+            ("NC", "原组调仓位"),
+            ("PY", "组合调仓位"),
+        ]:
+            r = d["stats"][k]
+            part = test["metrics"][k] if test else {}
+            lines.append(
+                f"| {k} {label} | {pct(r['annual'])} | {pct(r['drawdown'])} | {pct(part.get('annual'))} | {pct(part.get('drawdown'))} |"
+            )
+        if trial["windows"]:
+            wins = sum(w["PY"] > w["NC"] for w in trial["windows"])
+            lines.extend(
+                [
+                    "",
+                    f"留出段共 {len(trial['windows'])} 个完整的 126 日窗口，PY 胜过同预算 NC 的窗口有 {wins} 个。",
+                ]
+            )
     if d.get("neutral"):
         trial = d["neutral"]
         z = trial["latest"]

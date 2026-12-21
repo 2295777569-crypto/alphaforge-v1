@@ -1,4 +1,35 @@
-# AlphaForge V5.1 · 大小盘风格与行业配额
+# AlphaForge V5.2 · 公司业绩预告与兑现
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V52_REPORT.html)　·　[九组回测、信号覆盖与交易成本](V52_RESULTS.md)　·　[回测前固定的规则](V52_PROTOCOL.md)
+
+**业绩预告的选股效果因股票池而异。** 在第三批 120 股中，加入预告同期变化的 PD 组合留出年化 14.55%，高于原策略 R50 的 6.69%，最大回撤幅度仍有 29.85%。在 510300 滚动池中，PD 留出年化 4.82%，低于 R50 的 8.68%。默认组合仍为 E。
+
+![V5.2 第三批股票的近期预告、同期变化与历史兑现](assets/v52-preview.png)
+
+### 如何使用 V5.2
+
+下载报告后用浏览器打开，无需联网。在“预告与兑现”中比较 R50、近期预告 PG、同期变化 PD 和历史兑现 PB。切换至“组合与仓位”，查看将预告和兑现得分取平均的 PX，以及同样按市场状态调整仓位的 NC 与 PY。报告末尾有九组留出年化对照表。
+
+本版使用上市公司归母净利润同比预告，没有使用分析师一致预期。近期预告与历史兑现取自不同报告期。历史财报至少滞后一年。第三批 120 股中有 3 只缺历史行业记录，至多 117 只参与选股。各样本共享市场与日期，历史回测不保证未来收益。
+
+在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 69 → 1 | `python market.py --scope expect` |
+| 510500 固定 | 2 → 70 → 1 | `python market.py --scope expect500` |
+| 510300 长周期 | 2 → 71 → 1 | `python market.py --scope expect-cycle` |
+| 512100 旧子集 | 2 → 72 → 1 | `python market.py --scope expect-test` |
+| 512100 首批 120 股 | 2 → 73 → 1 | `python market.py --scope expect-new` |
+| 512100 第二批 119 股 | 2 → 74 → 1 | `python market.py --scope expect-next` |
+| 512100 第二批 120 股更名对照 | 2 → 75 → 1 | `python market.py --scope expect-all` |
+| 512100 第三批 120 股 | 2 → 76 → 1 | `python market.py --scope expect-third` |
+
+首次使用需联网，已有同范围的完整缓存时可加 `--offline`。第三批需补充行情和财务数据。打开 `output/v52/sina/<范围>/index.html`，在“业绩预告与兑现”页选择组合和信号日，核对每只入选股票的预告日、报告期、预告区间和实际同比。
+
+同目录的 `expect_history.csv`、`expect_orders.csv`、`expect_sources.csv`、`expect_windows.csv`、`expect_picks.csv` 分别保存信号覆盖、模拟调仓、入选依据、完整窗口和末日预览。按信号日及股票代码可关联调仓和入选依据。末日预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V5.1 · 大小盘风格与行业配额
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V51_REPORT.html)　·　[八组回测与分段结果](V51_RESULTS.md)　·　[回测前固定的规则](V51_PROTOCOL.md)
 
