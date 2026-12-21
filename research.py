@@ -19,6 +19,7 @@ import growth
 import shield
 import flow
 import retention
+import regime_mix
 import defense
 import quality
 import outlook
@@ -204,7 +205,7 @@ def stress(
             if plan is shield.CHECK_TRIM
             else False
         )
-        if isinstance(plan, (focus.Buffer, retention.Buffer)):
+        if isinstance(plan, (focus.Buffer, retention.Buffer, regime_mix.Allocation)):
             plan = plan.select(held)
         cash = settle(p, i, held, cash)
         if stops is not None:
@@ -315,6 +316,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     study = None
     guard = None
     keep = retention.Study() if p.get("retention") else None
+    regimes_study = regime_mix.Study() if p.get("regime_mix") else None
+    if regimes_study and (not keep or "shield" not in p):
+        raise ValueError("双策略分配需要前 50 名保留和双指数行情")
     if keep and (
         "growth" not in p
         or "focus" not in p
@@ -344,8 +348,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 protection=guard,
                 participation=participation,
                 retention=keep,
+                mix=regimes_study,
             )
             extra += growth.BOOKS
+            if regimes_study:
+                extra += regime_mix.BOOKS
             if keep:
                 extra += retention.BOOKS
             if participation:
@@ -407,7 +414,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in retention.BOOKS:
+        if name in regime_mix.BOOKS:
+            plans = regimes_study.plans[name]
+        elif name in retention.BOOKS:
             plans = keep.plans[name]
         elif name in flow.BOOKS:
             plans = participation.plans[name]
@@ -457,6 +466,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     specific = p["ret"].at[dates[i], s] - systematic - sector
                     attribution[:3] += prior * np.array([systematic, sector, specific])
             review = keep is not None and name in retention.LIMITS and i - 1 in plans
+            allocation_day = name in regime_mix.BOOKS and i - 1 in plans
+            if allocation_day:
+                buffered = plans[i - 1].select(held)
             if review:
                 prior_codes = tuple(held)
                 if name in retention.BOOKS:
@@ -495,7 +507,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             elif i - 1 in signals:
                 plan = (
                     buffered
-                    if name == "FB" or name in retention.BOOKS
+                    if name == "FB" or name in retention.BOOKS or allocation_day
                     else plans[i - 1]
                 )
                 if name == "E":
@@ -515,6 +527,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if allocation_day:
+                regimes_study.record(
+                    name, i - 1, dates, plan, held, cost, change, 1 - cash / value
+                )
             if review:
                 keep.record(
                     name,
@@ -607,6 +623,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 *shield.BOOKS,
                 *flow.BOOKS,
                 *retention.BOOKS,
+                *regime_mix.BOOKS,
             )
             if track_turnover:
                 stress_cases[name][0]["turnover"] = turn
@@ -623,6 +640,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 )
                 for bps in (5, 10, 20)
             )
+        if name in regime_mix.BOOKS:
+            regimes_study.finish(name, held)
         if keep and name in retention.LIMITS:
             keep.finish(name, held)
         if name == "FB":
@@ -688,6 +707,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if regimes_study:
+        extensions["regimeMix"] = regimes_study.report()
     if keep:
         extensions["retention"] = keep.report()
     if participation:
@@ -924,6 +945,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "regimeMix" in result:
+        regime_mix.export(result["regimeMix"], out)
     if "retention" in result:
         retention.export(result["retention"], out)
     if "flow" in result:

@@ -125,6 +125,32 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("regimeMix"):
+        z = d["regimeMix"]["latest"]
+        lines += [
+            "",
+            "## 市场状态与双策略分配",
+            "",
+            f"{z['signal']} 收盘，环境{z['mode']}，通过 {z['votes']} 项条件。SA 若在当日调仓，优先分配 {z['seats']} 个盈利筛选名额，仓位预算 {pct(z['budget'])}。预览尚未执行。",
+            f"{z['candidates']} 只候选中，{z['missing']} 只缺当期扣非每股收益，{z['borrowed']} 只可引用相邻年报或半年报，仍有 {z['unresolved']} 只缺失。筛选通过数从 {z['original']} 变为 {z['qualified']}。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 |",
+            "|---|---:|---:|---:|",
+        ]
+        for k, label in [
+            ("R50", "原保留组"),
+            ("RP50", "严格筛选"),
+            ("S50", "相邻财报"),
+            ("SE", "固定名额"),
+            ("SD", "动态名额"),
+            ("SB", "固定名额调仓位"),
+            ("SA", "动态名额调仓位"),
+        ]:
+            row = d["stats"][k]
+            out = test["metrics"][k]["annual"] if test else None
+            lines.append(
+                f"| {k} {label} | {pct(row['annual'])} | {pct(row['drawdown'])} | {pct(out)} |"
+            )
     if d.get("retention"):
         days = d["validation"]["full"]["days"]
         z = d["retention"]["latest"]

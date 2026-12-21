@@ -1,4 +1,34 @@
-# AlphaForge V4.9 · 盈利质量与持仓保留
+# AlphaForge V5.0 · 市场状态与双策略分配
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V50_REPORT.html)　·　[六组回测、覆盖与交易成本](V50_RESULTS.md)　·　[回测前固定的规则](V50_PROTOCOL.md)
+
+**在 510300 滚动池中，动态分配组 SA 全期年化 11.88%，最大回撤幅度 11.98%。换到此前未使用的 120 只股票，年化为 −0.16%，最大回撤幅度 15.69%。** 六组回测中，五个新组合均未同时达到年化 20% 和最大回撤幅度不超过 15% 的目标。默认组合仍为 E。
+
+![V5.0 市场状态、分配名额与仓位对照](assets/v50-preview.png)
+
+### 如何使用 V5.0
+
+下载报告后用浏览器打开。选择股票池，切换“名额与仓位”“财报可用性”和“相对原保留组”。先比较 SE 与 SD，查看动态名额的影响，再比较 SB 与 SA，查看相同仓位预算下的结果。展开逐期记录可查看筛选覆盖、市场判断和成交后仓位。
+
+- **财报可用性**　S50 在一、三季报缺少扣非每股收益时，仅用紧邻的上年年报或当年半年报判断该指标正负，记录来源和可用日。原值、零值与负值都保留。
+- **名额分配**　双策略组合先按 S50 盈利筛选选股，再由 R50 质量成长补齐。SE、SB 固定分配 10 个优先名额，SD、SA 根据市场状态分配 4、10 或 16 个。最多 20 只，每行业最多 4 只。
+- **仓位控制**　SB、SA 根据中证 500 趋势、股票广度、波动率和双指数防御状态，将预算设为 10%、50%、75% 或 100%。交易限制可能导致实际仓位偏离预算。
+
+在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 57 → 1 | `python market.py --scope regime` |
+| 510500 固定 | 2 → 58 → 1 | `python market.py --scope regime500` |
+| 510300 长周期 | 2 → 59 → 1 | `python market.py --scope regime-cycle` |
+| 512100 旧子集 | 2 → 60 → 1 | `python market.py --scope regime-test` |
+| 512100 新 120 股 | 2 → 61 → 1 | `python market.py --scope regime-new` |
+
+首次使用需联网，已有同范围完整缓存时可加 `--offline`。新 120 股需要单独下载数据。打开 `output/v50/sina/<范围>/index.html` 的“市场状态与双策略”页，按组合和状态核对调仓记录。
+
+`regime.csv` 记录信号日状态和筛选覆盖，`regime_orders.csv` 记录目标、执行后持仓和费用，`regime_sources.csv` 记录入选股票引用的相邻报告，`regime_latest.csv` 保存末日预览。预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V4.9 · 盈利质量与持仓保留
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V49_REPORT.html)　·　[五组回测、换手和成本](V49_RESULTS.md)　·　[回测前固定的规则](V49_PROTOCOL.md)
 
