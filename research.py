@@ -17,6 +17,7 @@ import learning
 import focus
 import growth
 import shield
+import flow
 import defense
 import quality
 import outlook
@@ -312,6 +313,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     trend_i, trend_j, trend_risk = rotation_plan(p, len(dates) - 1, frame)
     study = None
     guard = None
+    participation = flow.Study() if p.get("flow") else None
+    if participation and not {"growth", "high", "low"} <= p.keys():
+        raise ValueError("量价实验需要 GQ 和最高最低价")
     if "shield" in p:
         if "growth" not in p:
             raise ValueError("质量成长防御需要 GQ 组合")
@@ -325,9 +329,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         extra += focus.BOOKS
         if "growth" in p:
             growth_plans, growth_report = growth.rolling(
-                p, signals, frame, risks, protection=guard
+                p, signals, frame, risks, protection=guard, participation=participation
             )
             extra += growth.BOOKS
+            if participation:
+                extra += flow.BOOKS
             if guard:
                 guard.schedule()
                 extra += shield.BOOKS
@@ -385,7 +391,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in shield.BOOKS:
+        if name in flow.BOOKS:
+            plans = participation.plans[name]
+        elif name in shield.BOOKS:
             plans = guard.plans[name]
         elif name in growth.BOOKS:
             plans = {t: books[name] for t, books in growth_plans.items()}
@@ -554,7 +562,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     fees=fees,
                 )
             ]
-            if name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS):
+            if name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS, *flow.BOOKS):
                 stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
@@ -565,7 +573,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                     bps,
                     bands if name in stop_books else None,
                     defense.Controller(name, controller.states) if controller else None,
-                    track_turnover=name in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS),
+                    track_turnover=name
+                    in (*focus.BOOKS, *growth.BOOKS, *shield.BOOKS, *flow.BOOKS),
                 )
                 for bps in (5, 10, 20)
             )
@@ -632,6 +641,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if participation:
+        extensions["flow"] = participation.report(p)
     if guard:
         extensions["shield"] = guard.report(paths, STEP)
     if "growth" in p:
@@ -864,6 +875,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "flow" in result:
+        flow.export(result["flow"], out)
     if "shield" in result:
         shield.export(result["shield"], result["dates"], out)
     if "growth" in result:

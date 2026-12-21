@@ -1,4 +1,29 @@
-# AlphaForge V4.7 · 质量成长组合的仓位与回撤
+# AlphaForge V4.8 · 量价与行业广度
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V48_REPORT.html)　·　[五组回测、秩相关和加费结果](V48_RESULTS.md)　·　[回测前固定的规则](V48_PROTOCOL.md)
+
+**成交量加权在五组中有两组跑赢等权。** 行业广度组在 510300 滚动池把全期年化从 4.76% 提到 10.17%，在 510500 固定池则从 18.52% 降到 11.38%。四个新组合均未同时达到年化 20% 且最大回撤幅度不超过 15% 的目标。默认组合仍为 E。
+
+![V4.8 量价与行业广度回测](assets/v48-preview.png)
+
+### 如何使用 V4.8
+
+下载报告后用浏览器打开，选择股票池，切换“成交量加权”和“行业轮动”。先比较 PC 与 PV，查看成交量对排序的影响。再比较 PI、PV 与 PM，查看行业信号能否补充个股信号。展开逐期秩相关、逐年收益和加费结果，可以判断优势是否集中于个别时期。
+
+要在本地回测，在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 49 → 1 | `python market.py --scope flow` |
+| 510500 固定 | 2 → 50 → 1 | `python market.py --scope flow500` |
+| 510300 长周期 | 2 → 51 → 1 | `python market.py --scope flow-cycle` |
+| 512100 子集 | 2 → 52 → 1 | `python market.py --scope flow-test` |
+
+首次使用需联网，已有同范围完整 V4.7 缓存时可加 `--offline`。打开 `output/v48/sina/<范围>/index.html` 的“量价与行业广度”页，按信号日对比五个组合的目标名单。CMF20 根据日内收盘位置和成交量计算，无法识别实际资金净流入。
+
+`flow.csv` 记录每期指标覆盖，`flow_orders.csv` 记录四个新组合的历史目标，`flow_ic.csv` 记录各指标与后续收益的秩相关和样本数，`flow_latest.csv` 保存 PM 末日候选及评分。预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V4.7 · 质量成长组合的仓位与回撤
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V47_REPORT.html)　·　[五组回测、风险和成本](V47_RESULTS.md)　·　[回测前固定的规则](V47_PROTOCOL.md)
 

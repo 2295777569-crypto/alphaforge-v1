@@ -51,7 +51,7 @@ def demo(days=541, count=80):
     )
 
 
-def prepare(data):
+def prepare(data, *, include_ranges=False):
     required = {
         "date",
         "code",
@@ -172,6 +172,7 @@ def prepare(data):
         ret=ret,
         peer=peer,
         volume=wide("volume"),
+        **({k: wide(k) for k in ("high", "low")} if include_ranges else {}),
         industry=wide("industry"),
         ic=ic,
         fac=fac,
