@@ -42,6 +42,7 @@ jobs:
       - run: python tests/test_regime_mix.py
       - run: python tests/test_neutral.py
       - run: python tests/test_expectations.py
+      - run: python tests/test_risk_budget.py
       - run: python research.py --demo
       - run: node --test tests/performance.test.js
   windows:

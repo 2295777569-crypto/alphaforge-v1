@@ -125,6 +125,37 @@ def daily_report(result):
             for k, cases in f["stress"].items():
                 annual = (1 + cases[0]["total"]) ** (252 / f["days"]) - 1
                 lines.append(f"| {k} | {pct(annual)} | {pct(cases[0]['drawdown'])} |")
+    if d.get("riskBudget"):
+        trial = d["riskBudget"]
+        lines += [
+            "",
+            "## 个股风险预算与动态退出",
+            "",
+            "沿用同一成本档的 PD 名单。预算权重乘以初始退出距离最高为净值的 0.5%。实际损失可能因跳空或卖出延迟而扩大。",
+            "",
+            "| 组合 | 全期年化 | 最大回撤 | 留出年化 | 留出回撤 | 日均仓位 | 退出信号 | 待卖 |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for k, label in [
+            ("PD", "原策略"),
+            ("BC", "同预算等权"),
+            ("BV", "个股预算"),
+            ("BS", "动态止损"),
+            ("BT", "止损与止盈"),
+            ("BX", "预算与退出"),
+        ]:
+            r = d["stats"][k]
+            part = test["metrics"][k] if test else {}
+            daily = trial["exposure"][k]
+            events = [v for v in trial["events"] if v["book"] == k]
+            pending = sum(v["status"] == "待卖出" for v in events)
+            lines.append(
+                f"| {k} {label} | {pct(r['annual'])} | {pct(r['drawdown'])} | {pct(part.get('annual'))} | {pct(part.get('drawdown'))} | {pct(sum(daily)/len(daily))} | {len(events)} | {pending} |"
+            )
+        lines += [
+            "",
+            f"按末日收盘信号预览，共 {len(trial['picks'])} 只，预算组目标总仓位 {pct(sum(v['budget'] for v in trial['picks']))}。尚未执行。",
+        ]
     if d.get("expect"):
         trial = d["expect"]
         z = trial["latest"]

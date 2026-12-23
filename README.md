@@ -1,4 +1,38 @@
-# AlphaForge V5.2 · 公司业绩预告与兑现
+# AlphaForge V5.3 · 个股风险预算与动态退出
+
+[下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V53_REPORT.html)　·　[十组回测、交易成本与执行结果](V53_RESULTS.md)　·　[回测前固定的规则](V53_PROTOCOL.md)
+
+**动态止损能降低回撤，但交易成本会改变收益排名。** 动态止损 BS 在十组样本中都缩小了全期最大回撤幅度，七组年化高于原策略 PD。但十组换手都增加了。每笔买卖额外收费 5、10、20 个基点后，年化仍高于同档 PD 的分别只有四组、两组、一组。五个新增组合均未同时达到全期年化 20% 和最大回撤幅度不超过 15% 的目标。默认组合仍为 E。
+
+![V5.3 个股预算、动态退出与日均仓位](assets/v53-preview.png)
+
+### 如何使用 V5.3
+
+下载报告后用浏览器打开，无需联网。所有组在同一成本档使用 PD 的目标名单。选择股票池后切换「预算与仓位」或「止损与止盈」，可查看累计收益、回撤与每日股票仓位。
+
+- **比较仓位**　先对照原策略 PD 与同预算等权 BC，观察减少总仓位的影响。再对照 BC 和个股预算 BV，两者使用相同目标总仓位，BV 给高波动股票较低权重。
+- **比较退出**　BS 的动态止损线只能上移。BT 在最高收盘价较本次连续持仓首日上涨至少 12% 后，进一步收紧退出线。BX 同时使用 BV 的权重与 BT 的退出规则。
+- **核查成交**　退出信号最早下一交易日收盘模拟卖出，卖出受阻继续等待。0.5% 为单股目标权重与初始距离的乘积上限，跳空和成交延迟均可能使实际损失超过该数值。
+
+在 Windows 双击 `AlphaForge.cmd`，或安装依赖后运行以下命令。
+
+| 范围 | Windows 菜单 | 命令 |
+|---|---|---|
+| 510300 滚动 | 2 → 77 → 1 | `python market.py --scope risk` |
+| 510500 固定 | 2 → 78 → 1 | `python market.py --scope risk500` |
+| 510300 长周期 | 2 → 79 → 1 | `python market.py --scope risk-cycle` |
+| 512100 旧子集 | 2 → 80 → 1 | `python market.py --scope risk-test` |
+| 512100 首批 120 股 | 2 → 81 → 1 | `python market.py --scope risk-new` |
+| 512100 第二批 119 股 | 2 → 82 → 1 | `python market.py --scope risk-next` |
+| 512100 第二批 120 股更名对照 | 2 → 83 → 1 | `python market.py --scope risk-all` |
+| 512100 第三批 120 股 | 2 → 84 → 1 | `python market.py --scope risk-third` |
+| 512100 第四批 120 股 | 2 → 85 → 1 | `python market.py --scope risk-fourth` |
+
+首次使用需联网，已有同范围的完整缓存时可加 `--offline`。第四批需补充行情和财务数据。打开 `output/v53/sina/<范围>/index.html`，在「个股预算与退出」页筛选卖出受阻、待卖出或收紧后低于起点卖出的记录。按信号日查看每只股票的初始距离和目标权重。
+
+同目录下，`risk_allocations.csv`、`risk_picks.csv` 保存历次目标和末日预览。`risk_events.csv`、`risk_current.csv` 保存退出信号、实际模拟卖出与末日退出线。`risk_orders.csv` 汇总常规调仓及发生交易的日期，`signal` 仅标记常规调仓信号日，延迟成交的原始触发日见事件表。`risk_exposure.csv` 和 `risk_windows.csv` 保存每日仓位及留出段完整窗口收益。末日预览未计入回测，程序不连接交易账户。
+
+## AlphaForge V5.2 · 公司业绩预告与兑现
 
 [下载交互式离线报告](https://github.com/2295777569-crypto/alphaforge-v1/raw/refs/heads/main/V52_REPORT.html)　·　[九组回测、信号覆盖与交易成本](V52_RESULTS.md)　·　[回测前固定的规则](V52_PROTOCOL.md)
 
