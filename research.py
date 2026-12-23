@@ -22,6 +22,7 @@ import retention
 import regime_mix
 import neutral
 import expectations
+import risk_budget
 import defense
 import quality
 import outlook
@@ -192,6 +193,8 @@ def stress(
     *,
     capture=False,
     track_turnover=False,
+    pd_rosters=None,
+    exits=None,
 ):
     """Re-execute identical signals, recomputing affordability, lots and fees."""
     if controller and bands is None:
@@ -199,7 +202,7 @@ def stress(
     held, cash, fees = {}, cash0, 0.0
     turnover = 0.0
     nav = [1.0]
-    stops = style.Stops(bands) if bands is not None else None
+    stops = style.Stops(bands) if bands is not None else exits
     for i in range(start + 1, len(p["close"])):
         plan = plans.get(i - 1)
         trim = (
@@ -212,6 +215,8 @@ def stress(
             (focus.Buffer, retention.Buffer, regime_mix.Allocation, neutral.Selection),
         ):
             plan = plan.select(held)
+            if pd_rosters is not None:
+                pd_rosters.capture(extra_bps, i - 1, plan)
         cash = settle(p, i, held, cash)
         if stops is not None:
             signal = (
@@ -324,6 +329,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
     regimes_study = regime_mix.Study() if p.get("regime_mix") else None
     neutral_study = neutral.Study() if p.get("neutral") else None
     expect_study = expectations.Study() if p.get("expect") else None
+    sizing = risk_budget.Study(p) if p.get("risk_budget") else None
+    if sizing and not expect_study:
+        raise ValueError("个股风险预算需要 PD 选股名单")
     if expect_study and not neutral_study:
         raise ValueError("业绩预告实验需要 R50 和 NC 对照")
     if neutral_study and not regimes_study:
@@ -423,6 +431,10 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             extra += recovery.BOOKS
             stopped += recovery.BOOKS
         stop_books = {key: style.Stops(bands) for key in stopped}
+    if sizing:
+        # PD executes first, so each cost scenario supplies its own common roster.
+        extra += risk_budget.BOOKS
+        stop_books.update({k: sizing.exits(k) for k in risk_budget.EXITS})
     for name in [*V3["portfolios"], "I", "J", *extra]:
         controller = None
         if name in recovery.RESPONSIVE:
@@ -431,7 +443,9 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             controller = defense.Controller(name, guarded_states)
         elif name in (*defense.BOOKS, *blend.BOOKS, *sector_cycle.BOOKS):
             controller = defense.Controller(name, states)
-        if name in expectations.BOOKS:
+        if name in risk_budget.BOOKS:
+            plans = sizing.plans(name, 0)
+        elif name in expectations.BOOKS:
             plans = expect_study.plans[name]
         elif name in neutral.BOOKS:
             plans = neutral_study.plans[name]
@@ -475,6 +489,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
         alerts = []
         high = 1.0
         for i in range(start + 1, len(dates)):
+            cost = change = 0.0
             # Attribute only positions held overnight, using the preceding signal's betas.
             if name == "E":
                 market = p["market"].iloc[i]
@@ -556,6 +571,11 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 controller.observe(signal, dates[i], cash, value)
             elif states and name == "T":
                 reference_exposure.append(float(1 - cash / value))
+            if sizing and name in risk_budget.ALL:
+                regular = i - 1 in plans
+                if name == "PD" and regular:
+                    sizing.capture(0, i - 1, plan)
+                sizing.record(name, i, held, cash, value, change, cost, regular)
             if expect_day:
                 expect_study.record(
                     name, i - 1, dates, plan, cost, change, 1 - cash / value
@@ -663,22 +683,33 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 *regime_mix.BOOKS,
                 *neutral.BOOKS,
                 *expectations.BOOKS,
+                *risk_budget.BOOKS,
             )
             if track_turnover:
                 stress_cases[name][0]["turnover"] = turn
             stress_cases[name].extend(
                 stress(
                     p,
-                    plans,
+                    sizing.plans(name, bps) if name in risk_budget.BOOKS else plans,
                     start,
                     cash0,
                     bps,
-                    bands if name in stop_books else None,
+                    (
+                        bands
+                        if name in stop_books and name not in risk_budget.EXITS
+                        else None
+                    ),
                     defense.Controller(name, controller.states) if controller else None,
                     track_turnover=track_turnover,
+                    pd_rosters=sizing if name == "PD" else None,
+                    exits=sizing.exits(name) if name in risk_budget.EXITS else None,
                 )
                 for bps in (5, 10, 20)
             )
+        if sizing and name == "PD":
+            risk_preview = expect_study.preview["PD"].select(held)
+        if name in risk_budget.EXITS:
+            sizing.finish(name, stop_books[name])
         if name in expectations.BOOKS:
             expect_study.finish(name, held)
         if name in neutral.BOOKS:
@@ -750,6 +781,8 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
                 ]
             )
     extensions = {}
+    if sizing:
+        extensions["riskBudget"] = sizing.report(paths, risk_preview)
     if expect_study:
         extensions["expect"] = expect_study.report(paths)
     if neutral_study:
@@ -827,6 +860,7 @@ def run(p, baseline=None, *, target=0.20, holdings=None):
             [
                 dict(book=k, **event)
                 for k, b in stop_books.items()
+                if k not in risk_budget.EXITS
                 for event in b.events
             ],
         )
@@ -992,6 +1026,8 @@ def write_report(result, out, refresh_demo=False):
                     for case in cases
                 ]
             ).to_csv(out / "frozen.csv", index=False, encoding="utf-8-sig")
+    if "riskBudget" in result:
+        risk_budget.export(result["riskBudget"], result["dates"], out)
     if "expect" in result:
         expectations.export(result["expect"], out)
     if "neutral" in result:
